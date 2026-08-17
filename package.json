@@ -1,0 +1,76 @@
+{
+  "name": "bobojon",
+  "description": "Бобочон — касса, склад, бухгалтерия и аналитика",
+  "author": "local",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "main": "electron/main.mjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:amvera": "cross-env VITE_AMVERA=1 npm run build",
+    "build:desktop": "cross-env VITE_DESKTOP=1 npm run build",
+    "desktop:dev": "concurrently -k \"vite\" \"wait-on http-get://127.0.0.1:5175 -t 120000 && cross-env ELECTRON_DEV=1 electron .\"",
+    "desktop": "npm run build:desktop && cross-env ELECTRON_DEV=0 electron .",
+    "desktop:installer": "npm run build:desktop && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --linux AppImage",
+    "sync:server": "node server/index.mjs",
+    "start": "node server/amvera.mjs",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "dexie": "^4.4.2",
+    "lucide-react": "^0.511.0",
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
+    "react-router-dom": "^7.15.0",
+    "recharts": "^3.10.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@tailwindcss/vite": "^4.3.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^34.0.0",
+    "electron-builder": "^25.1.8",
+    "eslint": "^9.22.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.19",
+    "globals": "^16.0.0",
+    "tailwindcss": "^4.3.0",
+    "typescript": "~5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vite": "^6.2.2",
+    "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "local.bobojon.pos",
+    "productName": "Бобочон",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "server"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office"
+    }
+  }
+}

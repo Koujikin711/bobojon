@@ -1,0 +1,14 @@
+node_modules
+dist
+release
+.DS_Store
+*.log
+.env
+.env.local
+.vite
+node_modules/.tmp
+*.docx
+Magomedova_*
+data/snapshot.json
+data/*.json
+.amvera-askpass.sh
