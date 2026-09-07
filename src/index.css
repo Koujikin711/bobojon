@@ -82,7 +82,8 @@ textarea {
 .app-shell {
   display: grid;
   grid-template-columns: 240px 1fr;
-  min-height: 100vh;
+  min-height: 100dvh;
+  align-items: start;
 }
 
 .sidebar {
@@ -93,6 +94,19 @@ textarea {
   flex-direction: column;
   gap: 4px;
   box-shadow: 4px 0 24px rgba(21, 32, 51, 0.03);
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow-y: auto;
+}
+
+.sidebar-foot {
+  margin-top: auto;
+  position: sticky;
+  bottom: 0;
+  background: #ffffff;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .sidebar .brand {
@@ -385,8 +399,17 @@ textarea {
     grid-template-columns: 1fr;
   }
   .sidebar {
+    position: static;
+    height: auto;
+    overflow: visible;
     flex-direction: row;
     flex-wrap: wrap;
+  }
+  .sidebar-foot {
+    position: static;
+    border-top: none;
+    margin-top: 0;
+    width: 100%;
   }
   .pos-layout,
   .chart-grid {

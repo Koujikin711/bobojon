@@ -52,12 +52,11 @@ export async function addDebtTx(input: {
     if (!partner) throw new Error("Контрагент не найден");
 
     let delta = amount;
-    if (input.kind === "payment_in") {
-      // client pays us → reduce customer debt
-      delta = -Math.abs(amount);
-    } else if (input.kind === "payment_out") {
-      // we pay supplier → reduce supplier debt
-      delta = -Math.abs(amount);
+    if (input.kind === "payment_in" || input.kind === "payment_out") {
+      const rest = money(partner.balance);
+      if (rest <= 0) throw new Error("Долг уже закрыт");
+      // оплата не уводит баланс в минус — остаток сам становится 0
+      delta = -Math.min(Math.abs(amount), rest);
     } else if (input.kind === "sale_debt" || input.kind === "receipt_debt" || input.kind === "adjust") {
       delta = amount;
     }
@@ -85,4 +84,30 @@ export async function addDebtTx(input: {
 export async function listPartners(type?: Partner["type"]): Promise<Partner[]> {
   const all = await db.partners.orderBy("name").toArray();
   return type ? all.filter((p) => p.type === type) : all;
+}
+
+export function isSettled(p: Partner): boolean {
+  return money(Math.abs(p.balance)) === 0;
+}
+
+/** Оплатить весь оставшийся долг — баланс станет 0. */
+export async function payRemaining(partner: Partner, user: User): Promise<DebtTx> {
+  const rest = money(partner.balance);
+  if (rest <= 0) throw new Error("Долг уже закрыт");
+  return addDebtTx({
+    partnerId: partner.id,
+    partnerName: partner.name,
+    kind: partner.type === "customer" ? "payment_in" : "payment_out",
+    amount: rest,
+    user,
+    note: partner.type === "customer" ? "Полная оплата долга" : "Полная оплата поставщику",
+  });
+}
+
+/** Удалить можно только контрагента с нулевым долгом. История движений сохраняется. */
+export async function deletePartner(id: string): Promise<void> {
+  const partner = await db.partners.get(id);
+  if (!partner) throw new Error("Контрагент не найден");
+  if (!isSettled(partner)) throw new Error("Сначала закройте долг оплатой");
+  await db.partners.delete(id);
 }

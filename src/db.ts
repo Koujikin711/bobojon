@@ -110,7 +110,7 @@ export async function ensureSeed(): Promise<void> {
   await ensureClientCatalog();
 }
 
-/** Загрузка/обновление прайса клиента из public/client-price.xlsx */
+/** Первый запуск: прайс из public/client-price.xlsx. Повторно не перезаписывает — иначе ручной импорт с компьютера сбрасывается при обновлении страницы. */
 export async function ensureClientCatalog(): Promise<{
   imported: boolean;
   created: number;
@@ -118,6 +118,9 @@ export async function ensureClientCatalog(): Promise<{
   deactivated: number;
 }> {
   try {
+    if ((await db.products.count()) > 0) {
+      return { imported: false, created: 0, updated: 0, deactivated: 0 };
+    }
     const base = import.meta.env.BASE_URL || "./";
     const url = `${base}client-price.xlsx`;
     const res = await fetch(`${url}?t=${Date.now()}`);

@@ -43,13 +43,19 @@ export function AppLayout() {
     items.push(NAV.find((n) => n.to === "/pos")!);
   }
 
+  const roleLabel = ROLE_LABELS[user.role];
+  const who =
+    user.name.trim().toLowerCase() === roleLabel.toLowerCase()
+      ? roleLabel
+      : `${user.name} · ${roleLabel}`;
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div style={{ padding: "6px 10px 16px" }}>
           <div className="brand">Бобочон</div>
           <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
-            {user.name} · {ROLE_LABELS[user.role]}
+            {who}
           </div>
         </div>
         {items.map((item) => {
@@ -61,10 +67,11 @@ export function AppLayout() {
             </NavLink>
           );
         })}
-        <div style={{ flex: 1 }} />
-        <button type="button" className="btn ghost" onClick={logout} style={{ justifyContent: "flex-start", display: "flex", gap: 8 }}>
-          <LogOut size={18} /> Выйти
-        </button>
+        <div className="sidebar-foot">
+          <button type="button" className="btn ghost" onClick={logout} style={{ justifyContent: "flex-start", display: "flex", gap: 8, width: "100%" }}>
+            <LogOut size={18} /> Выйти
+          </button>
+        </div>
       </aside>
       <main className="main">
         <Outlet />

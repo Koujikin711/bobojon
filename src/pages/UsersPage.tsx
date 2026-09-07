@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { liveQuery } from "dexie";
 import { db, hashPassword, uid } from "../db";
+import { useAuth } from "../context/AuthContext";
 import type { Role, User } from "../types";
 import { ROLE_LABELS } from "../types";
 
 export function UsersPage() {
+  const { user: me } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [login, setLogin] = useState("");
   const [name, setName] = useState("");
@@ -49,6 +51,23 @@ export function UsersPage() {
     setMsg(`Пароль обновлён: ${u.login}`);
   }
 
+  async function remove(u: User) {
+    if (me?.id === u.id) {
+      setMsg("Нельзя удалить себя");
+      return;
+    }
+    if (u.role === "director") {
+      const otherDirectors = users.filter((x) => x.role === "director" && x.id !== u.id);
+      if (otherDirectors.length === 0) {
+        setMsg("Нельзя удалить последнего директора");
+        return;
+      }
+    }
+    if (!confirm(`Удалить сотрудника «${u.name}» (${u.login})?`)) return;
+    await db.users.delete(u.id);
+    setMsg(`Удалён: ${u.login}`);
+  }
+
   return (
     <div className="stack" style={{ gap: 16 }}>
       <h1 style={{ margin: 0 }}>Пользователи и роли</h1>
@@ -79,6 +98,9 @@ export function UsersPage() {
                 <td className="row">
                   <button className="btn secondary" type="button" onClick={() => toggle(u)}>{u.active ? "Выкл" : "Вкл"}</button>
                   <button className="btn secondary" type="button" onClick={() => resetPass(u)}>Пароль</button>
+                  <button className="btn danger" type="button" onClick={() => remove(u)} disabled={me?.id === u.id}>
+                    Удалить
+                  </button>
                 </td>
               </tr>
             ))}
