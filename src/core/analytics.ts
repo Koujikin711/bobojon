@@ -8,16 +8,45 @@ export interface PeriodFilter {
   to: number;
 }
 
+export type RangeKey = "day" | "week" | "month" | "all";
+
 export function todayPeriod(): PeriodFilter {
   return { from: dayStart(), to: dayEnd() };
 }
 
-export async function salesInPeriod(period: PeriodFilter): Promise<Sale[]> {
-  return db.sales
-    .where("createdAt")
-    .between(period.from, period.to, true, true)
-    .filter((s) => !s.voided)
-    .toArray();
+export function periodForRange(range: RangeKey): PeriodFilter {
+  const to = dayEnd();
+  if (range === "day") return { from: dayStart(), to };
+  if (range === "week") return { from: dayStart(Date.now() - 6 * 86400000), to };
+  if (range === "month") return { from: dayStart(Date.now() - 29 * 86400000), to };
+  return { from: 0, to };
+}
+
+export function formatPeriodRange(period: PeriodFilter): string {
+  if (period.from <= 0) return "всё время";
+  const from = new Date(period.from).toLocaleDateString("ru-RU");
+  const to = new Date(period.to).toLocaleDateString("ru-RU");
+  return from === to ? from : `${from} — ${to}`;
+}
+
+/** Календарные дни периода (для «всё» — последние 30 дней оси). */
+export function daysOfPeriod(period: PeriodFilter): number[] {
+  const to = new Date(dayStart(period.to));
+  const from = new Date(period.from <= 0 ? dayStart(Date.now() - 29 * 86400000) : dayStart(period.from));
+  const days: number[] = [];
+  const cursor = new Date(from);
+  while (cursor.getTime() <= to.getTime()) {
+    days.push(cursor.getTime());
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return days;
+}
+
+export async function salesInPeriod(period: PeriodFilter, includeVoided = false): Promise<Sale[]> {
+  const sales = await db.sales.toArray();
+  return sales.filter(
+    (s) => (includeVoided || !s.voided) && s.createdAt >= period.from && s.createdAt <= period.to,
+  );
 }
 
 export async function salesSummary(period: PeriodFilter) {
@@ -97,8 +126,23 @@ export async function dashboard(period: PeriodFilter) {
   const top = await topProducts(period, 10);
   const sellers = await sellerStats(period);
   const stock = await stockValue();
-  const partners = await db.partners.toArray();
+  const [partners, receipts, debtTx] = await Promise.all([db.partners.toArray(), db.receipts.toArray(), db.debtTx.toArray()]);
+  const receiptsIn = receipts.filter((r) => r.createdAt >= period.from && r.createdAt <= period.to);
+  const paysIn = debtTx.filter(
+    (t) => (t.kind === "payment_in" || t.kind === "payment_out") && t.createdAt >= period.from && t.createdAt <= period.to,
+  );
   const customerDebt = money(partners.filter((p) => p.type === "customer").reduce((s, p) => s + Math.max(0, p.balance), 0));
   const supplierDebt = money(partners.filter((p) => p.type === "supplier").reduce((s, p) => s + Math.max(0, p.balance), 0));
-  return { summary, top, sellers, stock, customerDebt, supplierDebt };
+  return {
+    summary,
+    top,
+    sellers,
+    stock,
+    customerDebt,
+    supplierDebt,
+    receiptCount: receiptsIn.length,
+    receiptCost: money(receiptsIn.reduce((s, r) => s + r.totalCost, 0)),
+    paymentCount: paysIn.length,
+    paymentSum: money(paysIn.reduce((s, t) => s + Math.abs(t.amount), 0)),
+  };
 }

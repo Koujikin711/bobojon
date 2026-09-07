@@ -147,8 +147,13 @@ export function ProductsPage() {
               value={form.retailPrice}
               onChange={(e) => setForm({ ...form, retailPrice: Number(e.target.value) })}
             />
-            <label className="row">
-              <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Активен
+            <label className="field">
+              <span>В продаже</span>
+              <span className="row">
+                <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />
+                Показывать в кассе и на складе
+              </span>
+              <span className="muted">Снять галочку — товар спрячется, из базы не удалится.</span>
             </label>
           </div>
           <div className="row">

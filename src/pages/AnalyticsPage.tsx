@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { dashboard, todayPeriod, type PeriodFilter } from "../core/analytics";
-import { dayEnd, dayStart, formatMoney, money } from "../core/money";
+import { dashboard, daysOfPeriod, formatPeriodRange, periodForRange, salesInPeriod, type PeriodFilter, type RangeKey } from "../core/analytics";
+import { formatMoney, money } from "../core/money";
+import { PeriodSeg } from "../components/PeriodSeg";
 import { downloadBlob, exportSalesXlsx, exportTopXlsx } from "../core/exportExcel";
 import { useAuth } from "../context/AuthContext";
 import { voidSale } from "../core/sales";
@@ -11,21 +12,16 @@ import { liveQuery } from "dexie";
 
 export function AnalyticsPage() {
   const { user, allow } = useAuth();
-  const [period, setPeriod] = useState<PeriodFilter>(todayPeriod());
+  const [period, setPeriod] = useState<PeriodFilter>(() => periodForRange("day"));
   const [data, setData] = useState<Awaited<ReturnType<typeof dashboard>> | null>(null);
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [msg, setMsg] = useState("");
-  const [range, setRange] = useState<"1" | "7" | "30">("1");
+  const [range, setRange] = useState<RangeKey>("day");
 
   useEffect(() => {
     dashboard(period).then(setData);
-    db.sales
-      .where("createdAt")
-      .between(period.from, period.to, true, true)
-      .reverse()
-      .toArray()
-      .then(setSales);
+    salesInPeriod(period, true).then((rows) => setSales(rows.sort((a, b) => b.createdAt - a.createdAt)));
   }, [period]);
 
   useEffect(() => {
@@ -60,9 +56,12 @@ export function AnalyticsPage() {
   }, [data]);
 
   const trend = useMemo(() => {
-    if (!data?.summary.sales.length) return [];
     const map = new Map<string, { day: string; Выручка: number; Себестоимость: number; Прибыль: number }>();
-    for (const s of data.summary.sales) {
+    for (const ts of daysOfPeriod(period)) {
+      const day = new Date(ts).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
+      map.set(day, { day, Выручка: 0, Себестоимость: 0, Прибыль: 0 });
+    }
+    for (const s of data?.summary.sales ?? []) {
       const day = new Date(s.createdAt).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
       const row = map.get(day) ?? { day, Выручка: 0, Себестоимость: 0, Прибыль: 0 };
       row.Выручка = money(row.Выручка + s.total);
@@ -71,15 +70,11 @@ export function AnalyticsPage() {
       map.set(day, row);
     }
     return [...map.values()];
-  }, [data]);
+  }, [data, period]);
 
-  function setDays(days: 1 | 7 | 30) {
-    setRange(String(days) as "1" | "7" | "30");
-    if (days === 1) setPeriod(todayPeriod());
-    else {
-      const to = Date.now();
-      setPeriod({ from: dayStart(to - (days - 1) * 86400000), to: dayEnd(to) });
-    }
+  function setRangeKey(next: RangeKey) {
+    setRange(next);
+    setPeriod(periodForRange(next));
   }
 
   async function doVoid(id: string) {
@@ -101,20 +96,12 @@ export function AnalyticsPage() {
       <div className="page-head">
         <div>
           <h1>Аналитика</h1>
-          <div className="muted">SKU {products.length} · чеков {sales.filter((s) => !s.voided).length}</div>
+          <div className="muted">
+            Период {formatPeriodRange(period)} · чеков {data.summary.checks} · приходов {data.receiptCount}
+          </div>
         </div>
         <div className="row">
-          <div className="seg">
-            <button className={`btn secondary ${range === "1" ? "active" : ""}`} type="button" onClick={() => setDays(1)}>
-              Сегодня
-            </button>
-            <button className={`btn secondary ${range === "7" ? "active" : ""}`} type="button" onClick={() => setDays(7)}>
-              7 дней
-            </button>
-            <button className={`btn secondary ${range === "30" ? "active" : ""}`} type="button" onClick={() => setDays(30)}>
-              30 дней
-            </button>
-          </div>
+          <PeriodSeg value={range} onChange={setRangeKey} />
           {allow("export") && (
             <>
               <button className="btn secondary" type="button" onClick={async () => downloadBlob(await exportTopXlsx(period), "top.xlsx")}>
@@ -141,8 +128,12 @@ export function AnalyticsPage() {
           <div className="label">Прибыль</div>
           <div className="value mono">{formatMoney(data.summary.profit)}</div>
         </div>
+        <div className="stat">
+          <div className="label">Приход за период</div>
+          <div className="value mono">{formatMoney(data.receiptCost)}</div>
+        </div>
         <div className="stat lime">
-          <div className="label">Склад</div>
+          <div className="label">Склад сейчас</div>
           <div className="value mono">{formatMoney(data.stock.totalCost)}</div>
         </div>
       </div>
@@ -218,7 +209,7 @@ export function AnalyticsPage() {
             {!data.top.length && (
               <tr>
                 <td colSpan={7} className="muted">
-                  Продаж нет — смотрите график остатков клиента выше
+                  Нет продаж за {formatPeriodRange(period)}. График остатков ниже — это склад сейчас, не продажи.
                 </td>
               </tr>
             )}

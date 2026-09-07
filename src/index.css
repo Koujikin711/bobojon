@@ -301,9 +301,10 @@ textarea {
 }
 
 .seg .btn.active {
-  background: #fff;
+  background: var(--cyan);
+  color: #fff;
   border-color: transparent;
-  box-shadow: var(--shadow);
+  box-shadow: none;
 }
 
 .input,

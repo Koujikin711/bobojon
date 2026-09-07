@@ -2,18 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { liveQuery } from "dexie";
 import { useAuth } from "../context/AuthContext";
-import { dashboard, todayPeriod, type PeriodFilter } from "../core/analytics";
-import { dayEnd, dayStart, formatMoney, money } from "../core/money";
+import { dashboard, daysOfPeriod, formatPeriodRange, periodForRange, type PeriodFilter, type RangeKey } from "../core/analytics";
+import { formatMoney, money } from "../core/money";
 import { db } from "../db";
 import type { Product } from "../types";
 import { NeonAreaChart, NeonBarChart, NeonPieChart, NEON } from "../components/NeonCharts";
+import { PeriodSeg } from "../components/PeriodSeg";
 
 export function DashboardPage() {
   const { allow } = useAuth();
-  const [period, setPeriod] = useState<PeriodFilter>(todayPeriod());
+  const [period, setPeriod] = useState<PeriodFilter>(() => periodForRange("day"));
   const [data, setData] = useState<Awaited<ReturnType<typeof dashboard>> | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
-  const [range, setRange] = useState<"1" | "7" | "30">("1");
+  const [range, setRange] = useState<RangeKey>("day");
 
   useEffect(() => {
     if (!allow("analytics")) return;
@@ -70,9 +71,12 @@ export function DashboardPage() {
   }, [data]);
 
   const trend = useMemo(() => {
-    if (!data?.summary.sales.length) return [];
     const map = new Map<string, { day: string; Выручка: number; Прибыль: number }>();
-    for (const s of data.summary.sales) {
+    for (const ts of daysOfPeriod(period)) {
+      const day = new Date(ts).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
+      map.set(day, { day, Выручка: 0, Прибыль: 0 });
+    }
+    for (const s of data?.summary.sales ?? []) {
       const day = new Date(s.createdAt).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
       const row = map.get(day) ?? { day, Выручка: 0, Прибыль: 0 };
       row.Выручка = money(row.Выручка + s.total);
@@ -80,15 +84,11 @@ export function DashboardPage() {
       map.set(day, row);
     }
     return [...map.values()];
-  }, [data]);
+  }, [data, period]);
 
-  function setDays(days: 1 | 7 | 30) {
-    setRange(String(days) as "1" | "7" | "30");
-    if (days === 1) setPeriod(todayPeriod());
-    else {
-      const to = Date.now();
-      setPeriod({ from: dayStart(to - (days - 1) * 86400000), to: dayEnd(to) });
-    }
+  function setRangeKey(next: RangeKey) {
+    setRange(next);
+    setPeriod(periodForRange(next));
   }
 
   if (!allow("analytics")) return <Navigate to="/pos" replace />;
@@ -101,18 +101,12 @@ export function DashboardPage() {
       <div className="page-head">
         <div>
           <h1>Обзор</h1>
-          <div className="muted">Товаров в базе: {products.length} · период продаж</div>
-        </div>
-        <div className="seg">
-          <button className={`btn secondary ${range === "1" ? "active" : ""}`} type="button" onClick={() => setDays(1)}>
-            Сегодня
-          </button>
-          <button className={`btn secondary ${range === "7" ? "active" : ""}`} type="button" onClick={() => setDays(7)}>
-            7 дней
-          </button>
-          <button className={`btn secondary ${range === "30" ? "active" : ""}`} type="button" onClick={() => setDays(30)}>
-            30 дней
-          </button>
+          <div className="muted">
+            Продажи и приход: {formatPeriodRange(period)} · чеков {summary.checks} · приходов {data.receiptCount}
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <PeriodSeg value={range} onChange={setRangeKey} />
+          </div>
         </div>
       </div>
 
@@ -125,13 +119,13 @@ export function DashboardPage() {
           <div className="label">Прибыль</div>
           <div className="value mono">{formatMoney(summary.profit)}</div>
         </div>
-        <div className="stat lime">
-          <div className="label">Склад (закуп)</div>
-          <div className="value mono">{formatMoney(stock.totalCost)}</div>
-        </div>
         <div className="stat">
-          <div className="label">SKU</div>
-          <div className="value mono">{products.length}</div>
+          <div className="label">Приход за период</div>
+          <div className="value mono">{formatMoney(data.receiptCost)}</div>
+        </div>
+        <div className="stat lime">
+          <div className="label">Склад сейчас</div>
+          <div className="value mono">{formatMoney(stock.totalCost)}</div>
         </div>
         <div className="stat magenta">
           <div className="label">Долги клиентов</div>
@@ -211,7 +205,7 @@ export function DashboardPage() {
               {!sellers.length && (
                 <tr>
                   <td colSpan={3} className="muted">
-                    Продаж пока нет — графики склада уже из прайса клиента
+                    Нет продаж за {formatPeriodRange(period)}. Склад справа — остаток сейчас, он от кнопок не зависит.
                   </td>
                 </tr>
               )}
