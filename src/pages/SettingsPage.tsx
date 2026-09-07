@@ -25,8 +25,8 @@ export function SettingsPage() {
   if (!settings) return <div>Загрузка…</div>;
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <h1 style={{ margin: 0 }}>Настройки</h1>
+    <div className="page">
+      <h1>Настройки</h1>
       <div className="card stack" style={{ maxWidth: 640 }}>
         <label className="stack" style={{ gap: 4 }}>
           <span className="muted">Название магазина</span>
@@ -49,7 +49,7 @@ export function SettingsPage() {
       </div>
 
       <div className="card stack" style={{ maxWidth: 640 }}>
-        <h2 style={{ margin: 0 }}>LAN-синхронизация (:3851)</h2>
+        <h2>LAN-синхронизация (:3851)</h2>
         <div className="muted">Локальный сервер: {syncReady ? "работает" : "недоступен / не Electron"} · версия {version || "—"}</div>
         <div className="row">
           <button className="btn secondary" type="button" onClick={async () => setMsg((await pushSync(settings.syncUrl)).message)}>Отправить на сервер</button>

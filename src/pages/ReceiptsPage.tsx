@@ -80,8 +80,8 @@ export function ReceiptsPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <h1 style={{ margin: 0 }}>Приход товара</h1>
+    <div className="page">
+      <h1>Приход товара</h1>
       <div className="card stack">
         <div className="row">
           <select className="select" style={{ flex: 1 }} value={productId} onChange={(e) => {
@@ -141,7 +141,7 @@ export function ReceiptsPage() {
       </div>
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Последние приходы</h2>
+        <h2>Последние приходы</h2>
         <table className="table">
           <thead>
             <tr><th>№</th><th>Дата</th><th>Поставщик</th><th>Сумма</th><th>Долг</th><th>Кто</th></tr>

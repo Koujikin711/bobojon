@@ -94,25 +94,27 @@ export function AnalyticsPage() {
     }
   }
 
-  if (!data) return <div className="muted">Загрузка аналитики…</div>;
+  if (!data) return <div className="muted">Загрузка…</div>;
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
+    <div className="page">
+      <div className="page-head">
         <div>
-          <h1 className="page-title">Аналитика</h1>
+          <h1>Аналитика</h1>
           <div className="muted">SKU {products.length} · чеков {sales.filter((s) => !s.voided).length}</div>
         </div>
         <div className="row">
-          <button className={`btn secondary ${range === "1" ? "active" : ""}`} type="button" onClick={() => setDays(1)}>
-            Сегодня
-          </button>
-          <button className={`btn secondary ${range === "7" ? "active" : ""}`} type="button" onClick={() => setDays(7)}>
-            7д
-          </button>
-          <button className={`btn secondary ${range === "30" ? "active" : ""}`} type="button" onClick={() => setDays(30)}>
-            30д
-          </button>
+          <div className="seg">
+            <button className={`btn secondary ${range === "1" ? "active" : ""}`} type="button" onClick={() => setDays(1)}>
+              Сегодня
+            </button>
+            <button className={`btn secondary ${range === "7" ? "active" : ""}`} type="button" onClick={() => setDays(7)}>
+              7 дней
+            </button>
+            <button className={`btn secondary ${range === "30" ? "active" : ""}`} type="button" onClick={() => setDays(30)}>
+              30 дней
+            </button>
+          </div>
           {allow("export") && (
             <>
               <button className="btn secondary" type="button" onClick={async () => downloadBlob(await exportTopXlsx(period), "top.xlsx")}>
@@ -147,7 +149,7 @@ export function AnalyticsPage() {
 
       <div className="chart-grid">
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>P&L по дням</h2>
+          <h2>P&L по дням</h2>
           <div className="neon-divider" />
           <NeonAreaChart
             data={trend}
@@ -160,7 +162,7 @@ export function AnalyticsPage() {
           />
         </div>
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>Доля продавцов</h2>
+          <h2>Доля продавцов</h2>
           <div className="neon-divider" />
           <NeonPieChart data={sellerPie} />
         </div>
@@ -168,12 +170,12 @@ export function AnalyticsPage() {
 
       <div className="chart-grid">
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>Маржа топа %</h2>
+          <h2>Маржа топа %</h2>
           <div className="neon-divider" />
           <NeonBarChart data={marginBars} xKey="name" bars={[{ key: "Маржа", color: NEON.lime, name: "Маржа %" }]} />
         </div>
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>Остатки клиента (стоимость)</h2>
+          <h2>Остатки клиента (стоимость)</h2>
           <div className="neon-divider" />
           <NeonBarChart
             data={stockValueBars}
@@ -187,7 +189,7 @@ export function AnalyticsPage() {
       </div>
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Топ позиций</h2>
+        <h2>Топ позиций</h2>
         <div className="neon-divider" />
         <table className="table">
           <thead>
@@ -225,7 +227,7 @@ export function AnalyticsPage() {
       </div>
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Чеки периода</h2>
+        <h2>Чеки периода</h2>
         {msg && <div className="muted">{msg}</div>}
         <div className="neon-divider" />
         <table className="table">

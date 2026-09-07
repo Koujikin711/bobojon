@@ -47,9 +47,9 @@ export function StockPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h1 style={{ margin: 0 }}>Склад / Дукон</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1>Склад / Дукон</h1>
         <div className="row">
           <input className="input" style={{ width: 240 }} placeholder="Поиск…" value={q} onChange={(e) => setQ(e.target.value)} />
           {allow("export") && (
@@ -129,7 +129,7 @@ export function StockPage() {
       </div>
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Последние движения</h2>
+        <h2>Последние движения</h2>
         <table className="table">
           <thead>
             <tr>

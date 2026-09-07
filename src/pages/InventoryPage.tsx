@@ -47,8 +47,8 @@ export function InventoryPage() {
   const diffs = session?.lines.filter((l) => l.counted != null && Math.abs(l.diff) > 1e-9) || [];
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <h1 style={{ margin: 0 }}>Инвентаризация</h1>
+    <div className="page">
+      <h1>Инвентаризация</h1>
       <div className="card row">
         <select className="select" style={{ width: 180 }} value={location} onChange={(e) => setLocation(e.target.value as Location)}>
           <option value="shop">Дукон</option>
@@ -100,7 +100,7 @@ export function InventoryPage() {
       )}
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>История</h2>
+        <h2>История</h2>
         <table className="table">
           <thead>
             <tr><th>Дата</th><th>Место</th><th>Статус</th><th>Кто</th></tr>

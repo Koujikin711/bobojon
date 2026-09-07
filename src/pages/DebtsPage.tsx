@@ -132,9 +132,9 @@ export function DebtsPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h1 style={{ margin: 0 }}>Долги</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1>Долги</h1>
         {allow("export") && (
           <button className="btn secondary" type="button" onClick={async () => downloadBlob(await exportDebtsXlsx(), "debts.xlsx")}>
             Excel
@@ -143,8 +143,8 @@ export function DebtsPage() {
       </div>
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Оплаты и остаток</h2>
-        <p className="muted" style={{ marginTop: -8 }}>
+        <h2>Оплаты и остаток</h2>
+        <p className="muted" style={{ marginTop: -4 }}>
           Оплата сама минусует долг. Когда остаток 0 — должника можно удалить.
         </p>
         <NeonBarChart
@@ -185,9 +185,9 @@ export function DebtsPage() {
         {msg && <span className="muted">{msg}</span>}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+      <div className="split-2">
         <div className="card">
-          <h2 style={{ marginTop: 0 }}>Клиенты</h2>
+          <h2>Клиенты</h2>
           <table className="table">
             <thead><tr><th>Имя</th><th>Долг нам</th></tr></thead>
             <tbody>
@@ -204,7 +204,7 @@ export function DebtsPage() {
           </table>
         </div>
         <div className="card">
-          <h2 style={{ marginTop: 0 }}>Поставщики</h2>
+          <h2>Поставщики</h2>
           <table className="table">
             <thead><tr><th>Имя</th><th>Мы должны</th></tr></thead>
             <tbody>
@@ -224,7 +224,7 @@ export function DebtsPage() {
 
       {settled.length > 0 && (
         <div className="card">
-          <h2 style={{ marginTop: 0 }}>Оплаченные — можно удалить</h2>
+          <h2>Оплаченные — можно удалить</h2>
           <table className="table">
             <thead>
               <tr><th>Имя</th><th>Тип</th><th>Долг</th><th></th></tr>
@@ -248,7 +248,7 @@ export function DebtsPage() {
       )}
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Движения</h2>
+        <h2>Движения</h2>
         <table className="table">
           <thead>
             <tr><th>Дата</th><th>Контрагент</th><th>Тип</th><th>Сумма</th><th>Кто</th></tr>

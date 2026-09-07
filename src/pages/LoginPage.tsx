@@ -26,7 +26,7 @@ export function LoginPage() {
     <div className="login-wrap">
       <form className="login-card stack" onSubmit={onSubmit}>
         <div>
-          <div className="brand" style={{ fontSize: 34, fontWeight: 800, color: "var(--cyan)" }}>
+          <div className="brand" style={{ fontSize: 32, fontWeight: 800, color: "var(--cyan)" }}>
             Бобочон
           </div>
           <p className="muted" style={{ margin: "8px 0 0" }}>

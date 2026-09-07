@@ -92,20 +92,18 @@ export function DashboardPage() {
   }
 
   if (!allow("analytics")) return <Navigate to="/pos" replace />;
-  if (!data) return <div className="muted">Загрузка нейро-панели…</div>;
+  if (!data) return <div className="muted">Загрузка…</div>;
 
   const { summary, top, sellers, stock, customerDebt, supplierDebt } = data;
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
+    <div className="page">
+      <div className="page-head">
         <div>
-          <h1 className="page-title">Обзор</h1>
-          <div className="muted" style={{ marginTop: 4 }}>
-            Товаров в базе: {products.length} · период продаж
-          </div>
+          <h1>Обзор</h1>
+          <div className="muted">Товаров в базе: {products.length} · период продаж</div>
         </div>
-        <div className="row">
+        <div className="seg">
           <button className={`btn secondary ${range === "1" ? "active" : ""}`} type="button" onClick={() => setDays(1)}>
             Сегодня
           </button>
@@ -147,12 +145,12 @@ export function DashboardPage() {
 
       <div className="chart-grid">
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>Топ склада по стоимости</h2>
+          <h2>Топ склада по стоимости</h2>
           <div className="neon-divider" />
           <NeonBarChart data={stockTop} xKey="name" bars={[{ key: "value", color: NEON.cyan, name: "Сомони" }]} />
         </div>
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>Склад vs Дукон</h2>
+          <h2>Склад vs Дукон</h2>
           <div className="neon-divider" />
           <NeonPieChart data={locPie} />
         </div>
@@ -160,7 +158,7 @@ export function DashboardPage() {
 
       <div className="chart-grid">
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>Динамика продаж</h2>
+          <h2>Динамика продаж</h2>
           <div className="neon-divider" />
           <NeonAreaChart
             data={trend}
@@ -172,7 +170,7 @@ export function DashboardPage() {
           />
         </div>
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>Оплаты</h2>
+          <h2>Оплаты</h2>
           <div className="neon-divider" />
           <NeonPieChart data={payPie} colors={[NEON.lime, NEON.violet, NEON.magenta]} />
         </div>
@@ -180,7 +178,7 @@ export function DashboardPage() {
 
       <div className="chart-grid">
         <div className="card chart-box">
-          <h2 style={{ marginTop: 0 }}>Топ продаж</h2>
+          <h2>Топ продаж</h2>
           <div className="neon-divider" />
           <NeonBarChart
             data={salesBars}
@@ -192,7 +190,7 @@ export function DashboardPage() {
           />
         </div>
         <div className="card">
-          <h2 style={{ marginTop: 0 }}>Продавцы / топ SKU</h2>
+          <h2>Продавцы / топ SKU</h2>
           <div className="neon-divider" />
           <table className="table">
             <thead>

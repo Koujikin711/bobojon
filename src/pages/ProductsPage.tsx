@@ -99,9 +99,9 @@ export function ProductsPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h1 style={{ margin: 0 }}>Товары ({products.length})</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1>Товары ({products.length})</h1>
         <div className="row">
           <input className="input" style={{ width: 260 }} placeholder="Поиск…" value={q} onChange={(e) => setQ(e.target.value)} />
           {allow("export") && (
@@ -118,8 +118,8 @@ export function ProductsPage() {
 
       {allow("products.edit") && (
         <div className="card stack">
-          <h2 style={{ margin: 0 }}>{editId ? "Редактирование" : "Новый товар"}</h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
+          <h2>{editId ? "Редактирование" : "Новый товар"}</h2>
+          <div className="form-grid">
             <input className="input" placeholder="Название" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <input className="input" placeholder="Код" value={form.code || ""} onChange={(e) => setForm({ ...form, code: e.target.value })} />
             <input className="input" placeholder="Ед." value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} />

@@ -69,8 +69,8 @@ export function UsersPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <h1 style={{ margin: 0 }}>Пользователи и роли</h1>
+    <div className="page">
+      <h1>Пользователи и роли</h1>
       <div className="card row">
         <input className="input" style={{ width: 140 }} placeholder="Логин" value={login} onChange={(e) => setLogin(e.target.value)} />
         <input className="input" style={{ width: 160 }} placeholder="Имя" value={name} onChange={(e) => setName(e.target.value)} />
@@ -81,7 +81,7 @@ export function UsersPage() {
         </select>
         <input className="input" style={{ width: 120 }} placeholder="Пароль" value={password} onChange={(e) => setPassword(e.target.value)} />
         <button className="btn" type="button" onClick={create}>Создать</button>
-        {msg && <span className="muted">{msg}</span>}
+        {msg && <span className="msg">{msg}</span>}
       </div>
       <div className="card">
         <table className="table">

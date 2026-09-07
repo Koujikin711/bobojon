@@ -52,11 +52,9 @@ export function AppLayout() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div style={{ padding: "6px 10px 16px" }}>
+        <div className="sidebar-brand">
           <div className="brand">Бобочон</div>
-          <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
-            {who}
-          </div>
+          <div className="sidebar-who">{who}</div>
         </div>
         {items.map((item) => {
           const Icon = item.icon;

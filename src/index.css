@@ -1,22 +1,25 @@
 @import "tailwindcss";
 
 :root {
-  --bg0: #f4f7fb;
-  --bg1: #eef3f8;
-  --panel: rgba(255, 255, 255, 0.92);
-  --panel-2: #ffffff;
+  --bg0: #f3f6fb;
+  --bg1: #e8eef6;
+  --panel: #ffffff;
   --ink: #152033;
   --muted: #667892;
   --line: #d7e0ea;
   --cyan: #0b8f9e;
+  --brand: #0b8f9e;
   --magenta: #c43d8a;
   --violet: #5b5bd6;
   --lime: #2f9e6b;
   --warn: #c47a12;
   --danger: #d6455d;
   --ok: #1f9d6a;
-  --shadow: 0 10px 30px rgba(21, 32, 51, 0.06);
-  --glow-cyan: 0 8px 24px rgba(11, 143, 158, 0.12);
+  --accent: #0b8f9e;
+  --shadow: 0 8px 24px rgba(21, 32, 51, 0.06);
+  --glow-cyan: 0 8px 20px rgba(11, 143, 158, 0.12);
+  --radius: 16px;
+  --control-h: 42px;
   font-family: Manrope, system-ui, sans-serif;
   color: var(--ink);
   background: var(--bg0);
@@ -36,8 +39,8 @@ body,
 body {
   margin: 0;
   background:
-    radial-gradient(900px 420px at 0% -10%, rgba(11, 143, 158, 0.12), transparent 55%),
-    radial-gradient(700px 380px at 100% 0%, rgba(91, 91, 214, 0.1), transparent 50%),
+    radial-gradient(900px 420px at 0% -10%, rgba(11, 143, 158, 0.11), transparent 55%),
+    radial-gradient(700px 380px at 100% 0%, rgba(91, 91, 214, 0.09), transparent 50%),
     linear-gradient(180deg, #f7fafc 0%, #eef3f8 100%);
   background-attachment: fixed;
 }
@@ -81,7 +84,7 @@ textarea {
 
 .app-shell {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 248px 1fr;
   min-height: 100dvh;
   align-items: start;
 }
@@ -89,15 +92,39 @@ textarea {
 .sidebar {
   background: #ffffff;
   border-right: 1px solid var(--line);
-  padding: 18px 12px;
+  padding: 16px 12px 12px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   box-shadow: 4px 0 24px rgba(21, 32, 51, 0.03);
   position: sticky;
   top: 0;
   height: 100dvh;
   overflow-y: auto;
+}
+
+.sidebar-brand {
+  padding: 4px 10px 14px;
+}
+
+.sidebar .brand {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--cyan);
+  line-height: 1.1;
+}
+
+.sidebar-who {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #065965;
+  background: #e6f8fa;
+  border: 1px solid #b7e4ea;
 }
 
 .sidebar-foot {
@@ -109,22 +136,18 @@ textarea {
   border-top: 1px solid var(--line);
 }
 
-.sidebar .brand {
-  font-size: 24px;
-  font-weight: 800;
-  color: var(--cyan);
-}
-
 .sidebar a {
   color: #405066;
   text-decoration: none;
-  padding: 10px 12px;
+  padding: 9px 12px;
   border-radius: 12px;
   display: flex;
   align-items: center;
   gap: 10px;
   border: 1px solid transparent;
   transition: 0.15s ease;
+  white-space: nowrap;
+  font-size: 14.5px;
 }
 
 .sidebar a:hover {
@@ -142,33 +165,82 @@ textarea {
 }
 
 .main {
-  padding: 20px 24px 40px;
+  padding: 22px 28px 48px;
+  min-width: 0;
 }
 
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.main h1,
 .page-title {
   margin: 0;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 800;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.page-sub,
+.page-head .muted {
+  margin-top: 4px;
+  font-size: 13.5px;
+}
+
+.main h2,
+.card h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--ink);
 }
 
 .card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius);
   box-shadow: var(--shadow);
-  padding: 16px;
+  padding: 16px 18px;
+  min-width: 0;
+}
+
+.card:has(> .table),
+.card:has(> table),
+.table-wrap {
+  overflow: auto;
+}
+
+.toolbar,
+.card.row {
+  gap: 10px;
 }
 
 .btn {
   border: 1px solid transparent;
   border-radius: 12px;
-  padding: 10px 14px;
+  padding: 0 14px;
+  min-height: var(--control-h);
   cursor: pointer;
   background: linear-gradient(135deg, #0b8f9e, #5b5bd6);
   color: white;
   font-weight: 700;
   transition: 0.15s ease;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 .btn:hover {
@@ -207,12 +279,40 @@ textarea {
   transform: none;
 }
 
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: #eef3f8;
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+
+.seg .btn {
+  min-height: 34px;
+  padding: 0 12px;
+  box-shadow: none;
+  transform: none;
+}
+
+.seg .btn.secondary {
+  background: transparent;
+  border-color: transparent;
+}
+
+.seg .btn.active {
+  background: #fff;
+  border-color: transparent;
+  box-shadow: var(--shadow);
+}
+
 .input,
 .select {
   width: 100%;
+  min-height: var(--control-h);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   background: #fff;
   color: var(--ink);
 }
@@ -222,7 +322,8 @@ textarea {
 }
 
 .input:focus,
-.select:focus {
+.select:focus,
+.btn:focus-visible {
   outline: none;
   border-color: #7ecad3;
   box-shadow: 0 0 0 3px rgba(11, 143, 158, 0.15);
@@ -236,9 +337,9 @@ textarea {
 .table th,
 .table td {
   text-align: left;
-  padding: 10px 8px;
+  padding: 11px 10px;
   border-bottom: 1px solid #e8eef4;
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .table th {
@@ -247,14 +348,36 @@ textarea {
   letter-spacing: 0.06em;
   color: var(--muted);
   font-weight: 700;
+  background: #f8fafc;
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .table tr:hover td {
   background: #f7fafc;
 }
 
+.table .btn {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.table .row {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
 .muted {
   color: var(--muted);
+}
+
+.msg {
+  font-size: 13.5px;
+  color: var(--cyan);
+  font-weight: 600;
 }
 
 .grid-stats {
@@ -264,8 +387,8 @@ textarea {
 }
 
 .stat {
-  padding: 14px;
-  border-radius: 16px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
   background: #fff;
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
@@ -285,6 +408,7 @@ textarea {
   font-weight: 800;
   margin-top: 8px;
   color: var(--cyan);
+  letter-spacing: -0.03em;
 }
 
 .stat.magenta .value {
@@ -296,15 +420,15 @@ textarea {
 }
 
 .login-wrap {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: 24px;
 }
 
 .login-card {
-  width: min(440px, 100%);
-  padding: 28px;
+  width: min(420px, 100%);
+  padding: 32px;
   border-radius: 22px;
   background: #fff;
   border: 1px solid var(--line);
@@ -313,17 +437,18 @@ textarea {
 
 .pos-layout {
   display: grid;
-  grid-template-columns: 1.4fr 1fr;
+  grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr);
   gap: 16px;
-  min-height: calc(100vh - 100px);
+  align-items: start;
 }
 
 .product-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 10px;
-  max-height: calc(100vh - 180px);
+  max-height: calc(100dvh - 168px);
   overflow: auto;
+  padding: 2px;
 }
 
 .product-tile {
@@ -335,6 +460,7 @@ textarea {
   cursor: pointer;
   color: var(--ink);
   transition: 0.15s ease;
+  min-height: 108px;
 }
 
 .product-tile:hover {
@@ -367,6 +493,18 @@ textarea {
   gap: 10px;
 }
 
+.split-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .chart-grid {
   display: grid;
   grid-template-columns: 1.2fr 1fr;
@@ -380,14 +518,14 @@ textarea {
 .neon-divider {
   height: 1px;
   background: linear-gradient(90deg, transparent, #c5d3e0, transparent);
-  margin: 4px 0 8px;
+  margin: 0 0 12px;
   border: 0;
 }
 
 .empty-neon {
   display: grid;
   place-items: center;
-  min-height: 220px;
+  min-height: 200px;
   color: var(--muted);
   border: 1px dashed var(--line);
   border-radius: 14px;
@@ -404,6 +542,10 @@ textarea {
     overflow: visible;
     flex-direction: row;
     flex-wrap: wrap;
+    padding-bottom: 8px;
+  }
+  .sidebar-brand {
+    width: 100%;
   }
   .sidebar-foot {
     position: static;
@@ -412,8 +554,16 @@ textarea {
     width: 100%;
   }
   .pos-layout,
-  .chart-grid {
+  .chart-grid,
+  .split-2,
+  .form-grid {
     grid-template-columns: 1fr;
+  }
+  .main {
+    padding: 16px 14px 32px;
+  }
+  .product-grid {
+    max-height: 50vh;
   }
 }
 

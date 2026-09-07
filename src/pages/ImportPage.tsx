@@ -55,9 +55,9 @@ export function ImportPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
+    <div className="page">
       <div>
-        <h1 className="page-title">Импорт Excel</h1>
+        <h1>Импорт Excel</h1>
         <div className="muted">Прайс клиента · сейчас в базе: {count ?? "…"} SKU</div>
       </div>
 
