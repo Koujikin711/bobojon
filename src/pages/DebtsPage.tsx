@@ -3,7 +3,7 @@ import { liveQuery } from "dexie";
 import { db } from "../db";
 import type { DebtTx, Partner } from "../types";
 import { useAuth } from "../context/AuthContext";
-import { addDebtTx, deletePartner, isSettled, payRemaining, recordOpenDebt } from "../core/debts";
+import { deletePartner, isSettled, payRemaining, recordOpenDebt, recordPaymentByName } from "../core/debts";
 import { formatMoney, money } from "../core/money";
 import { downloadBlob, exportDebtsXlsx } from "../core/exportExcel";
 import { NeonBarChart, NEON } from "../components/NeonCharts";
@@ -21,9 +21,8 @@ export function DebtsPage() {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [allTxs, setAllTxs] = useState<DebtTx[]>([]);
   const [name, setName] = useState("");
-  const [type, setType] = useState<Partner["type"]>("customer");
   const [debtSum, setDebtSum] = useState("");
-  const [partnerId, setPartnerId] = useState("");
+  const [payName, setPayName] = useState("");
   const [paySum, setPaySum] = useState("");
   const [msg, setMsg] = useState("");
 
@@ -44,42 +43,38 @@ export function DebtsPage() {
   const openCustomers = partners.filter((p) => p.type === "customer" && !isSettled(p));
   const openSuppliers = partners.filter((p) => p.type === "supplier" && !isSettled(p));
   const settled = partners.filter(isSettled);
-  const selected = partners.find((p) => p.id === partnerId);
 
   const chartData = useMemo(() => {
-    return partners
-      .filter((p) => p.type === "customer")
-      .map((p) => {
-        const related = allTxs.filter((t) => t.partnerId === p.id);
-        const paid = money(
-          related.filter((t) => t.kind === "payment_in").reduce((s, t) => s + Math.abs(t.amount), 0),
-        );
-        const rest = money(Math.max(0, p.balance));
-        return {
-          name: p.name.length > 16 ? `${p.name.slice(0, 14)}…` : p.name,
-          Остаток: rest,
-          Оплачено: paid,
-        };
-      })
-      .filter((row) => row.Остаток > 0 || row.Оплачено > 0)
-      .sort((a, b) => b.Остаток - a.Остаток)
+    const map = new Map<string, number>();
+    for (const t of allTxs) {
+      if (t.kind !== "payment_in" && t.kind !== "payment_out") continue;
+      map.set(t.partnerName, money((map.get(t.partnerName) ?? 0) + Math.abs(t.amount)));
+    }
+    return [...map.entries()]
+      .map(([name, paid]) => ({
+        name: name.length > 16 ? `${name.slice(0, 14)}…` : name,
+        Оплачено: paid,
+      }))
+      .filter((row) => row.Оплачено > 0)
+      .sort((a, b) => b.Оплачено - a.Оплачено)
       .slice(0, 10);
-  }, [partners, allTxs]);
+  }, [allTxs]);
 
   function pickPartner(id: string) {
-    setPartnerId(id);
     const p = partners.find((x) => x.id === id);
     if (!p) {
+      setPayName("");
       setPaySum("");
       return;
     }
+    setPayName(p.name);
     setPaySum(String(Math.abs(money(p.balance))));
   }
 
   async function writeDebt() {
     if (!user) return;
     try {
-      const p = await recordOpenDebt({ name, type, amount: Number(debtSum), user });
+      const p = await recordOpenDebt({ name, type: "customer", amount: Number(debtSum), user });
       setName("");
       setDebtSum("");
       setMsg(`Долг ${formatMoney(p.balance)} записан на «${p.name}»`);
@@ -89,29 +84,27 @@ export function DebtsPage() {
   }
 
   async function pay() {
-    if (!user || !selected) return;
+    if (!user) return;
     try {
-      await addDebtTx({
-        partnerId: selected.id,
-        partnerName: selected.name,
-        kind: selected.type === "customer" ? "payment_in" : "payment_out",
-        amount: Number(paySum),
-        user,
-        note: selected.type === "customer" ? "Оплата от клиента" : "Оплата поставщику",
-      });
+      const p = await recordPaymentByName({ name: payName, amount: Number(paySum), user });
       setPaySum("");
-      setMsg(`Оплата принята. Остаток: смотрите в таблице`);
+      setMsg(`Оплата принята. Остаток ${formatMoney(p.balance)}`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
   }
 
   async function payAll() {
-    if (!user || !selected) return;
+    if (!user) return;
+    const p = partners.find((x) => x.name.trim().toLowerCase() === payName.trim().toLowerCase());
+    if (!p) {
+      setMsg("Клиент не найден — сначала запишите долг");
+      return;
+    }
     try {
-      await payRemaining(selected, user);
+      await payRemaining(p, user);
       setPaySum("");
-      setMsg(`Долг «${selected.name}» закрыт`);
+      setMsg(`Долг «${p.name}» закрыт`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
@@ -121,8 +114,8 @@ export function DebtsPage() {
     if (!confirm(`Удалить «${p.name}»? Долг уже закрыт.`)) return;
     try {
       await deletePartner(p.id);
-      if (partnerId === p.id) {
-        setPartnerId("");
+      if (payName.trim().toLowerCase() === p.name.trim().toLowerCase()) {
+        setPayName("");
         setPaySum("");
       }
       setMsg(`Удалён: ${p.name}`);
@@ -136,7 +129,6 @@ export function DebtsPage() {
       <div className="page-head">
         <div>
           <h1>Долги</h1>
-          <div className="muted">Сначала запишите сумму долга, потом принимайте оплату — она сама минусует остаток.</div>
         </div>
         {allow("export") && (
           <button className="btn secondary" type="button" onClick={async () => downloadBlob(await exportDebtsXlsx(), "debts.xlsx")}>
@@ -149,73 +141,68 @@ export function DebtsPage() {
 
       <div className="split-2">
         <div className="card stack">
-          <h2>1. Сюда пишите сумму долга</h2>
-          <p className="muted" style={{ marginTop: -8 }}>
-            Сначала сумма, потом имя. Если имя уже есть — долг прибавится.
-          </p>
+          <h2>Клиент — долг</h2>
           <label className="field">
-            <span>Сумма долга, сом. — вот это поле</span>
+            <span>ФИО</span>
+            <input className="input" placeholder="ФИО" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Сумма долга</span>
             <input
               className="input amount-lg"
               type="number"
               min={0.01}
               step={0.01}
-              placeholder="Например 150"
+              placeholder="0"
               value={debtSum}
               onChange={(e) => setDebtSum(e.target.value)}
-              autoFocus
             />
           </label>
-          <label className="field">
-            <span>Имя</span>
-            <input className="input" placeholder="Например: Аслан" value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-          <label className="field">
-            <span>Кто должен</span>
-            <select className="select" value={type} onChange={(e) => setType(e.target.value as Partner["type"])}>
-              <option value="customer">Клиент должен нам</option>
-              <option value="supplier">Мы должны поставщику</option>
-            </select>
-          </label>
           <button className="btn" type="button" disabled={!name.trim() || !Number(debtSum)} onClick={writeDebt}>
-            Записать долг
+            Записать
           </button>
         </div>
 
         <div className="card stack">
-          <h2>2. Принять оплату</h2>
-          <p className="muted" style={{ marginTop: -8 }}>
-            Выберите должника — сумма подставится сама. Можно оплатить часть или всё сразу.
-          </p>
+          <h2>Клиент — оплата</h2>
           <label className="field">
-            <span>Кто платит</span>
-            <select className="select" value={partnerId} onChange={(e) => pickPartner(e.target.value)}>
-              <option value="">Выберите из списка…</option>
-              {partners.filter((p) => !isSettled(p)).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · должен {formatMoney(p.balance)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Сумма оплаты, сом.</span>
+            <span>ФИО</span>
             <input
               className="input"
+              list="debt-names"
+              placeholder="ФИО"
+              value={payName}
+              onChange={(e) => {
+                const v = e.target.value;
+                setPayName(v);
+                const p = partners.find((x) => x.name.trim().toLowerCase() === v.trim().toLowerCase() && !isSettled(x));
+                if (p) setPaySum(String(Math.abs(money(p.balance))));
+              }}
+            />
+            <datalist id="debt-names">
+              {partners.filter((p) => !isSettled(p)).map((p) => (
+                <option key={p.id} value={p.name} />
+              ))}
+            </datalist>
+          </label>
+          <label className="field">
+            <span>Сумма оплаты</span>
+            <input
+              className="input amount-lg"
               type="number"
               min={0.01}
               step={0.01}
-              placeholder="0.00"
+              placeholder="0"
               value={paySum}
               onChange={(e) => setPaySum(e.target.value)}
             />
           </label>
           <div className="row">
-            <button className="btn" type="button" disabled={!selected || !Number(paySum)} onClick={pay}>
-              Принять оплату
+            <button className="btn" type="button" disabled={!payName.trim() || !Number(paySum)} onClick={pay}>
+              Оплатить
             </button>
-            <button className="btn secondary" type="button" disabled={!selected} onClick={payAll}>
-              Оплатить всё
+            <button className="btn secondary" type="button" disabled={!payName.trim()} onClick={payAll}>
+              Всё
             </button>
           </div>
         </div>
@@ -234,7 +221,7 @@ export function DebtsPage() {
                 </tr>
               ))}
               {openCustomers.length === 0 && (
-                <tr><td colSpan={2} className="muted">Пока пусто — укажите имя и сумму в блоке «1. Записать долг»</td></tr>
+                <tr><td colSpan={2} className="muted">Пока пусто</td></tr>
               )}
             </tbody>
           </table>
@@ -258,16 +245,19 @@ export function DebtsPage() {
         </div>
       </div>
 
-      <div className="card">
-        <h2>Оплаты и остаток</h2>
-        <NeonBarChart
-          data={chartData}
-          xKey="name"
-          bars={[
-            { key: "Остаток", color: NEON.magenta, name: "Остаток долга" },
-            { key: "Оплачено", color: NEON.lime, name: "Оплачено" },
-          ]}
-        />
+      <div className="card chart-box">
+        <h2>Оплаты</h2>
+        <div className="neon-divider" />
+        <div className="pay-chart">
+          <NeonBarChart
+            data={chartData}
+            xKey="name"
+            layout="vertical"
+            height={Math.max(220, chartData.length * 56)}
+            showLabels
+            bars={[{ key: "Оплачено", color: NEON.cyan, name: "Оплачено" }]}
+          />
+        </div>
       </div>
 
       {settled.length > 0 && (

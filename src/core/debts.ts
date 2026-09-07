@@ -112,6 +112,34 @@ export async function recordOpenDebt(input: {
   return next;
 }
 
+/** Оплата по ФИО: найти клиента и списать сумму с его долга. */
+export async function recordPaymentByName(input: {
+  name: string;
+  amount: number;
+  user: User;
+}): Promise<Partner> {
+  const name = input.name.trim();
+  if (!name) throw new Error("Укажите ФИО");
+  const amount = money(input.amount);
+  if (amount <= 0) throw new Error("Укажите сумму оплаты");
+
+  const all = await listPartners();
+  const partner = all.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+  if (!partner) throw new Error("Клиент не найден — сначала запишите долг");
+
+  await addDebtTx({
+    partnerId: partner.id,
+    partnerName: partner.name,
+    kind: partner.type === "customer" ? "payment_in" : "payment_out",
+    amount,
+    user: input.user,
+    note: partner.type === "customer" ? "Оплата от клиента" : "Оплата поставщику",
+  });
+  const next = await db.partners.get(partner.id);
+  if (!next) throw new Error("Клиент не найден");
+  return next;
+}
+
 export async function listPartners(type?: Partner["type"]): Promise<Partner[]> {
   const all = await db.partners.orderBy("name").toArray();
   return type ? all.filter((p) => p.type === type) : all;

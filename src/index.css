@@ -565,6 +565,13 @@ textarea {
   min-height: 300px;
 }
 
+.pay-chart {
+  background: linear-gradient(180deg, #eef8fa 0%, #ffffff 55%);
+  border: 1px solid #d4eef1;
+  border-radius: 16px;
+  padding: 12px 8px 4px;
+}
+
 .neon-divider {
   height: 1px;
   background: linear-gradient(90deg, transparent, #c5d3e0, transparent);
