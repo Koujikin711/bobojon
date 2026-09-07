@@ -81,6 +81,37 @@ export async function addDebtTx(input: {
   });
 }
 
+/** Записать долг: найти или создать человека и сразу поставить сумму. */
+export async function recordOpenDebt(input: {
+  name: string;
+  type: Partner["type"];
+  amount: number;
+  user: User;
+}): Promise<Partner> {
+  const amount = money(input.amount);
+  if (amount <= 0) throw new Error("Укажите сумму долга");
+  const name = input.name.trim();
+  if (!name) throw new Error("Укажите имя");
+
+  const all = await listPartners(input.type);
+  let partner = all.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+  if (!partner) {
+    partner = await upsertPartner({ name, type: input.type });
+  }
+
+  await addDebtTx({
+    partnerId: partner.id,
+    partnerName: partner.name,
+    kind: input.type === "customer" ? "sale_debt" : "receipt_debt",
+    amount,
+    user: input.user,
+    note: "Записан вручную",
+  });
+  const next = await db.partners.get(partner.id);
+  if (!next) throw new Error("Контрагент не найден");
+  return next;
+}
+
 export async function listPartners(type?: Partner["type"]): Promise<Partner[]> {
   const all = await db.partners.orderBy("name").toArray();
   return type ? all.filter((p) => p.type === type) : all;

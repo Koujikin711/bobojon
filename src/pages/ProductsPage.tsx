@@ -187,15 +187,17 @@ export function ProductsPage() {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((p) => (
-              <tr key={p.id} style={{ opacity: p.active ? 1 : 0.5 }}>
+            {filtered.map((p) => {
+              const total = p.qtyWarehouse + p.qtyShop;
+              return (
+              <tr key={p.id} className={total <= 0 && p.active ? "out" : undefined} style={{ opacity: p.active ? 1 : 0.5 }}>
                 <td>{p.name}</td>
                 <td>{p.unit}</td>
                 {allow("products.cost") && <td>{formatMoney(p.costPrice)}</td>}
                 <td>{formatMoney(p.wholesalePrice)}</td>
                 <td>{formatMoney(p.retailPrice)}</td>
-                <td>{formatQty(p.qtyWarehouse)}</td>
-                <td>{formatQty(p.qtyShop)}</td>
+                <td className={p.qtyWarehouse <= 0 ? "qty-zero" : undefined}>{formatQty(p.qtyWarehouse)}</td>
+                <td className={p.qtyShop <= 0 ? "qty-zero" : undefined}>{formatQty(p.qtyShop)}</td>
                 <td>
                   {allow("products.edit") && (
                     <button className="btn secondary" type="button" onClick={() => startEdit(p)}>
@@ -204,7 +206,8 @@ export function ProductsPage() {
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -3,16 +3,16 @@ import { liveQuery } from "dexie";
 import { db } from "../db";
 import type { DebtTx, Partner } from "../types";
 import { useAuth } from "../context/AuthContext";
-import { addDebtTx, deletePartner, isSettled, listPartners, payRemaining, upsertPartner } from "../core/debts";
+import { addDebtTx, deletePartner, isSettled, payRemaining, recordOpenDebt } from "../core/debts";
 import { formatMoney, money } from "../core/money";
 import { downloadBlob, exportDebtsXlsx } from "../core/exportExcel";
 import { NeonBarChart, NEON } from "../components/NeonCharts";
 
 const KIND_LABELS: Record<DebtTx["kind"], string> = {
-  sale_debt: "Продажа в долг",
-  receipt_debt: "Приход в долг",
-  payment_in: "Оплата от клиента",
-  payment_out: "Оплата поставщику",
+  sale_debt: "Долг записан",
+  receipt_debt: "Долг записан",
+  payment_in: "Оплата",
+  payment_out: "Оплата",
   adjust: "Корректировка",
 };
 
@@ -22,9 +22,9 @@ export function DebtsPage() {
   const [allTxs, setAllTxs] = useState<DebtTx[]>([]);
   const [name, setName] = useState("");
   const [type, setType] = useState<Partner["type"]>("customer");
+  const [debtSum, setDebtSum] = useState("");
   const [partnerId, setPartnerId] = useState("");
-  const [amount, setAmount] = useState(0);
-  const [kind, setKind] = useState<"payment_in" | "payment_out">("payment_in");
+  const [paySum, setPaySum] = useState("");
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
@@ -44,6 +44,7 @@ export function DebtsPage() {
   const openCustomers = partners.filter((p) => p.type === "customer" && !isSettled(p));
   const openSuppliers = partners.filter((p) => p.type === "supplier" && !isSettled(p));
   const settled = partners.filter(isSettled);
+  const selected = partners.find((p) => p.id === partnerId);
 
   const chartData = useMemo(() => {
     return partners
@@ -68,50 +69,49 @@ export function DebtsPage() {
   function pickPartner(id: string) {
     setPartnerId(id);
     const p = partners.find((x) => x.id === id);
-    if (!p) return;
-    setKind(p.type === "customer" ? "payment_in" : "payment_out");
-    setAmount(Math.abs(money(p.balance)));
+    if (!p) {
+      setPaySum("");
+      return;
+    }
+    setPaySum(String(Math.abs(money(p.balance))));
   }
 
-  async function createPartner() {
+  async function writeDebt() {
+    if (!user) return;
     try {
-      await upsertPartner({ name, type });
+      const p = await recordOpenDebt({ name, type, amount: Number(debtSum), user });
       setName("");
-      setMsg("Контрагент создан");
-      setPartners(await listPartners());
+      setDebtSum("");
+      setMsg(`Долг ${formatMoney(p.balance)} записан на «${p.name}»`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
   }
 
   async function pay() {
-    if (!user) return;
-    const p = partners.find((x) => x.id === partnerId);
-    if (!p) return;
+    if (!user || !selected) return;
     try {
       await addDebtTx({
-        partnerId: p.id,
-        partnerName: p.name,
-        kind,
-        amount,
+        partnerId: selected.id,
+        partnerName: selected.name,
+        kind: selected.type === "customer" ? "payment_in" : "payment_out",
+        amount: Number(paySum),
         user,
-        note: kind === "payment_in" ? "Оплата от клиента" : "Оплата поставщику",
+        note: selected.type === "customer" ? "Оплата от клиента" : "Оплата поставщику",
       });
-      setAmount(0);
-      setMsg("Оплата проведена, долг уменьшен");
+      setPaySum("");
+      setMsg(`Оплата принята. Остаток: смотрите в таблице`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
   }
 
   async function payAll() {
-    if (!user) return;
-    const p = partners.find((x) => x.id === partnerId);
-    if (!p) return;
+    if (!user || !selected) return;
     try {
-      await payRemaining(p, user);
-      setAmount(0);
-      setMsg(`Долг «${p.name}» закрыт`);
+      await payRemaining(selected, user);
+      setPaySum("");
+      setMsg(`Долг «${selected.name}» закрыт`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
@@ -123,7 +123,7 @@ export function DebtsPage() {
       await deletePartner(p.id);
       if (partnerId === p.id) {
         setPartnerId("");
-        setAmount(0);
+        setPaySum("");
       }
       setMsg(`Удалён: ${p.name}`);
     } catch (e) {
@@ -134,7 +134,10 @@ export function DebtsPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1>Долги</h1>
+        <div>
+          <h1>Долги</h1>
+          <div className="muted">Сначала запишите сумму долга, потом принимайте оплату — она сама минусует остаток.</div>
+        </div>
         {allow("export") && (
           <button className="btn secondary" type="button" onClick={async () => downloadBlob(await exportDebtsXlsx(), "debts.xlsx")}>
             Excel
@@ -142,11 +145,121 @@ export function DebtsPage() {
         )}
       </div>
 
+      {msg && <div className="msg">{msg}</div>}
+
+      <div className="split-2">
+        <div className="card stack">
+          <h2>1. Сюда пишите сумму долга</h2>
+          <p className="muted" style={{ marginTop: -8 }}>
+            Сначала сумма, потом имя. Если имя уже есть — долг прибавится.
+          </p>
+          <label className="field">
+            <span>Сумма долга, сом. — вот это поле</span>
+            <input
+              className="input amount-lg"
+              type="number"
+              min={0.01}
+              step={0.01}
+              placeholder="Например 150"
+              value={debtSum}
+              onChange={(e) => setDebtSum(e.target.value)}
+              autoFocus
+            />
+          </label>
+          <label className="field">
+            <span>Имя</span>
+            <input className="input" placeholder="Например: Аслан" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Кто должен</span>
+            <select className="select" value={type} onChange={(e) => setType(e.target.value as Partner["type"])}>
+              <option value="customer">Клиент должен нам</option>
+              <option value="supplier">Мы должны поставщику</option>
+            </select>
+          </label>
+          <button className="btn" type="button" disabled={!name.trim() || !Number(debtSum)} onClick={writeDebt}>
+            Записать долг
+          </button>
+        </div>
+
+        <div className="card stack">
+          <h2>2. Принять оплату</h2>
+          <p className="muted" style={{ marginTop: -8 }}>
+            Выберите должника — сумма подставится сама. Можно оплатить часть или всё сразу.
+          </p>
+          <label className="field">
+            <span>Кто платит</span>
+            <select className="select" value={partnerId} onChange={(e) => pickPartner(e.target.value)}>
+              <option value="">Выберите из списка…</option>
+              {partners.filter((p) => !isSettled(p)).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · должен {formatMoney(p.balance)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Сумма оплаты, сом.</span>
+            <input
+              className="input"
+              type="number"
+              min={0.01}
+              step={0.01}
+              placeholder="0.00"
+              value={paySum}
+              onChange={(e) => setPaySum(e.target.value)}
+            />
+          </label>
+          <div className="row">
+            <button className="btn" type="button" disabled={!selected || !Number(paySum)} onClick={pay}>
+              Принять оплату
+            </button>
+            <button className="btn secondary" type="button" disabled={!selected} onClick={payAll}>
+              Оплатить всё
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="split-2">
+        <div className="card">
+          <h2>Клиенты должны нам</h2>
+          <table className="table">
+            <thead><tr><th>Имя</th><th>Остаток</th></tr></thead>
+            <tbody>
+              {openCustomers.map((p) => (
+                <tr key={p.id} className="clickable" onClick={() => pickPartner(p.id)}>
+                  <td>{p.name}</td>
+                  <td>{formatMoney(p.balance)}</td>
+                </tr>
+              ))}
+              {openCustomers.length === 0 && (
+                <tr><td colSpan={2} className="muted">Пока пусто — укажите имя и сумму в блоке «1. Записать долг»</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="card">
+          <h2>Мы должны поставщикам</h2>
+          <table className="table">
+            <thead><tr><th>Имя</th><th>Остаток</th></tr></thead>
+            <tbody>
+              {openSuppliers.map((p) => (
+                <tr key={p.id} className="clickable" onClick={() => pickPartner(p.id)}>
+                  <td>{p.name}</td>
+                  <td>{formatMoney(p.balance)}</td>
+                </tr>
+              ))}
+              {openSuppliers.length === 0 && (
+                <tr><td colSpan={2} className="muted">Нет долгов поставщикам</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div className="card">
         <h2>Оплаты и остаток</h2>
-        <p className="muted" style={{ marginTop: -4 }}>
-          Оплата сама минусует долг. Когда остаток 0 — должника можно удалить.
-        </p>
         <NeonBarChart
           data={chartData}
           xKey="name"
@@ -155,71 +268,6 @@ export function DebtsPage() {
             { key: "Оплачено", color: NEON.lime, name: "Оплачено" },
           ]}
         />
-      </div>
-
-      <div className="card row">
-        <input className="input" style={{ width: 220 }} placeholder="Имя" value={name} onChange={(e) => setName(e.target.value)} />
-        <select className="select" style={{ width: 160 }} value={type} onChange={(e) => setType(e.target.value as Partner["type"])}>
-          <option value="customer">Клиент</option>
-          <option value="supplier">Поставщик</option>
-        </select>
-        <button className="btn secondary" type="button" onClick={createPartner}>Добавить</button>
-      </div>
-
-      <div className="card row">
-        <select className="select" style={{ flex: 1 }} value={partnerId} onChange={(e) => pickPartner(e.target.value)}>
-          <option value="">Контрагент…</option>
-          {partners.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} · {p.type === "customer" ? "клиент" : "поставщик"} · {formatMoney(p.balance)}
-            </option>
-          ))}
-        </select>
-        <select className="select" style={{ width: 200 }} value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-          <option value="payment_in">Оплата от клиента</option>
-          <option value="payment_out">Оплата поставщику</option>
-        </select>
-        <input className="input" style={{ width: 120 }} type="number" value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
-        <button className="btn" type="button" disabled={!partnerId || !amount} onClick={pay}>Провести</button>
-        <button className="btn secondary" type="button" disabled={!partnerId} onClick={payAll}>Оплатить всё</button>
-        {msg && <span className="muted">{msg}</span>}
-      </div>
-
-      <div className="split-2">
-        <div className="card">
-          <h2>Клиенты</h2>
-          <table className="table">
-            <thead><tr><th>Имя</th><th>Долг нам</th></tr></thead>
-            <tbody>
-              {openCustomers.map((p) => (
-                <tr key={p.id}>
-                  <td>{p.name}</td>
-                  <td>{formatMoney(p.balance)}</td>
-                </tr>
-              ))}
-              {openCustomers.length === 0 && (
-                <tr><td colSpan={2} className="muted">Нет открытых долгов</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="card">
-          <h2>Поставщики</h2>
-          <table className="table">
-            <thead><tr><th>Имя</th><th>Мы должны</th></tr></thead>
-            <tbody>
-              {openSuppliers.map((p) => (
-                <tr key={p.id}>
-                  <td>{p.name}</td>
-                  <td>{formatMoney(p.balance)}</td>
-                </tr>
-              ))}
-              {openSuppliers.length === 0 && (
-                <tr><td colSpan={2} className="muted">Нет открытых долгов</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
       </div>
 
       {settled.length > 0 && (
@@ -248,10 +296,10 @@ export function DebtsPage() {
       )}
 
       <div className="card">
-        <h2>Движения</h2>
+        <h2>История</h2>
         <table className="table">
           <thead>
-            <tr><th>Дата</th><th>Контрагент</th><th>Тип</th><th>Сумма</th><th>Кто</th></tr>
+            <tr><th>Дата</th><th>Кто</th><th>Что</th><th>Сумма</th><th>Сотрудник</th></tr>
           </thead>
           <tbody>
             {txs.map((t) => (

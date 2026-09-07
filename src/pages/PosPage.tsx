@@ -146,7 +146,12 @@ export function PosPage() {
         <div className="card">
           <div className="product-grid">
             {filtered.map((p) => (
-              <button key={p.id} type="button" className="product-tile" onClick={() => addProduct(p)}>
+              <button
+                key={p.id}
+                type="button"
+                className={`product-tile${p.qtyWarehouse + p.qtyShop <= 0 ? " out" : ""}`}
+                onClick={() => addProduct(p)}
+              >
                 <div style={{ fontWeight: 700 }}>{p.name}</div>
                 <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                   {p.unit} · склад {formatQty(p.qtyWarehouse)} · дукон {formatQty(p.qtyShop)}

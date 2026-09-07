@@ -358,6 +358,28 @@ textarea {
   background: #f7fafc;
 }
 
+.table tr.out td {
+  background: #fde8ec;
+  color: #b42318;
+  font-weight: 700;
+}
+
+.table tr.out:hover td {
+  background: #f9d0d8;
+}
+
+.qty-zero {
+  color: #d6455d;
+  font-weight: 800;
+}
+
+.amount-lg {
+  font-size: 22px;
+  font-weight: 800;
+  min-height: 52px;
+  color: var(--ink);
+}
+
 .table .btn {
   min-height: 32px;
   padding: 0 10px;
@@ -372,6 +394,23 @@ textarea {
 
 .muted {
   color: var(--muted);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.field > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.table tbody tr.clickable {
+  cursor: pointer;
 }
 
 .msg {
@@ -467,6 +506,16 @@ textarea {
   border-color: #9ed8e0;
   box-shadow: var(--glow-cyan);
   transform: translateY(-2px);
+}
+
+.product-tile.out {
+  background: #fde8ec;
+  border-color: #f0b4bd;
+}
+
+.product-tile.out,
+.product-tile.out .muted {
+  color: #b42318;
 }
 
 .badge {

@@ -115,15 +115,18 @@ export function StockPage() {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((p) => (
-              <tr key={p.id}>
+            {filtered.map((p) => {
+              const total = p.qtyWarehouse + p.qtyShop;
+              return (
+              <tr key={p.id} className={total <= 0 ? "out" : undefined}>
                 <td>{p.name}</td>
-                <td>{formatQty(p.qtyWarehouse)}</td>
-                <td>{formatQty(p.qtyShop)}</td>
-                <td>{formatQty(p.qtyWarehouse + p.qtyShop)}</td>
-                {allow("products.cost") && <td>{formatMoney((p.qtyWarehouse + p.qtyShop) * p.costPrice)}</td>}
+                <td className={p.qtyWarehouse <= 0 ? "qty-zero" : undefined}>{formatQty(p.qtyWarehouse)}</td>
+                <td className={p.qtyShop <= 0 ? "qty-zero" : undefined}>{formatQty(p.qtyShop)}</td>
+                <td className={total <= 0 ? "qty-zero" : undefined}>{formatQty(total)}</td>
+                {allow("products.cost") && <td>{formatMoney(total * p.costPrice)}</td>}
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
