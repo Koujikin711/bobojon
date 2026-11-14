@@ -5,7 +5,11 @@
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const gzip = promisify(zlib.gzip);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, "..");
@@ -28,6 +32,8 @@ const MIME = {
   ".xls": "application/vnd.ms-excel",
 };
 
+const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg", ".txt"]);
+
 async function ensure() {
   await fs.mkdir(DATA_DIR, { recursive: true });
   try {
@@ -47,19 +53,39 @@ async function writeSnap(data) {
   await fs.writeFile(SNAPSHOT, JSON.stringify(data, null, 2));
 }
 
-function sendJson(res, code, body) {
+function wantsGzip(req) {
+  const ae = String(req.headers["accept-encoding"] || "");
+  return /\bgzip\b/i.test(ae);
+}
+
+async function sendBody(req, res, code, headers, data) {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+  const ext = path.extname(String(headers["X-Ext"] || "")).toLowerCase();
+  const { "X-Ext": _ext, ...outHeaders } = headers;
+  const canGzip = COMPRESSIBLE.has(ext) || String(outHeaders["Content-Type"] || "").includes("json");
+  if (canGzip && wantsGzip(req) && buf.length > 512) {
+    const gz = await gzip(buf);
+    res.writeHead(code, { ...outHeaders, "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+    res.end(gz);
+    return;
+  }
+  res.writeHead(code, outHeaders);
+  res.end(buf);
+}
+
+function sendJson(req, res, code, body) {
   const json = JSON.stringify(body);
-  res.writeHead(code, {
+  return sendBody(req, res, code, {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Cache-Control": "no-store",
-  });
-  res.end(json);
+    "X-Ext": ".json",
+  }, json);
 }
 
-async function serveStatic(reqPath, res) {
+async function serveStatic(req, reqPath, res) {
   let rel = decodeURIComponent(reqPath.split("?")[0]);
   if (rel === "/" || rel === "") rel = "/index.html";
   const filePath = path.normalize(path.join(DIST, rel));
@@ -71,17 +97,20 @@ async function serveStatic(reqPath, res) {
   try {
     const data = await fs.readFile(filePath);
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
+    await sendBody(req, res, 200, {
       "Content-Type": MIME[ext] || "application/octet-stream",
       "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400",
-    });
-    res.end(data);
+      "X-Ext": ext,
+    }, data);
   } catch {
     // SPA fallback
     try {
       const html = await fs.readFile(path.join(DIST, "index.html"));
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
-      res.end(html);
+      await sendBody(req, res, 200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "X-Ext": ".html",
+      }, html);
     } catch {
       res.writeHead(404);
       res.end("Not found — run build first");
@@ -91,19 +120,19 @@ async function serveStatic(reqPath, res) {
 
 const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
-    sendJson(res, 204, {});
+    await sendJson(req, res, 204, {});
     return;
   }
 
   const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
 
   if (req.method === "GET" && url.pathname === "/health") {
-    sendJson(res, 200, { ok: true, app: "bobojon", port: PORT });
+    await sendJson(req, res, 200, { ok: true, app: "bobojon", port: PORT });
     return;
   }
 
   if (req.method === "GET" && url.pathname === "/snapshot") {
-    sendJson(res, 200, await readSnap());
+    await sendJson(req, res, 200, await readSnap());
     return;
   }
 
@@ -111,7 +140,7 @@ const server = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     if (raw.length > 40 * 1024 * 1024) {
-      sendJson(res, 413, { ok: false, error: "too large" });
+      await sendJson(req, res, 413, { ok: false, error: "too large" });
       return;
     }
     try {
@@ -120,17 +149,17 @@ const server = http.createServer(async (req, res) => {
       const incomingRev = Number(body.revisedAt) || 0;
       if (incomingRev >= (current.revisedAt || 0)) {
         await writeSnap({ revisedAt: incomingRev, payload: body.payload ?? null });
-        sendJson(res, 200, { ok: true, revisedAt: incomingRev });
+        await sendJson(req, res, 200, { ok: true, revisedAt: incomingRev });
       } else {
-        sendJson(res, 409, { ok: false, reason: "stale", current });
+        await sendJson(req, res, 409, { ok: false, reason: "stale", current });
       }
     } catch (e) {
-      sendJson(res, 400, { ok: false, error: String(e) });
+      await sendJson(req, res, 400, { ok: false, error: String(e) });
     }
     return;
   }
 
-  await serveStatic(url.pathname, res);
+  await serveStatic(req, url.pathname, res);
 });
 
 await ensure();
