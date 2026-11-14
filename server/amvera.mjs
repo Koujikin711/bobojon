@@ -60,7 +60,8 @@ function wantsGzip(req) {
 
 async function sendBody(req, res, code, headers, data) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  const ext = path.extname(String(headers["X-Ext"] || "")).toLowerCase();
+  // X-Ext already holds ".js"/".css" — path.extname(".js") is "" in Node
+  const ext = String(headers["X-Ext"] || "").toLowerCase();
   const { "X-Ext": _ext, ...outHeaders } = headers;
   const canGzip = COMPRESSIBLE.has(ext) || String(outHeaders["Content-Type"] || "").includes("json");
   if (canGzip && wantsGzip(req) && buf.length > 512) {
