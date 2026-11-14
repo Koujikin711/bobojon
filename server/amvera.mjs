@@ -128,7 +128,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
 
   if (req.method === "GET" && url.pathname === "/health") {
-    await sendJson(req, res, 200, { ok: true, app: "bobojon", port: PORT, gzip: true, v: 2 });
+    await sendJson(req, res, 200, { ok: true, app: "bobojon", port: PORT, gzip: true, v: 3 });
     return;
   }
 
