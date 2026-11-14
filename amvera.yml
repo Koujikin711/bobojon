@@ -8,6 +8,6 @@ build:
   additionalCommands: npm run build:amvera
 
 run:
-  scriptName: start
+  scriptName: server/amvera.mjs
   containerPort: 80
   persistenceMount: /data
