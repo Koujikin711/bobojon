@@ -5,7 +5,7 @@ meta:
     version: "20"
 
 build:
-  additionalCommands: test -f dist/index.html && rm -rf node_modules
+  additionalCommands: npm run build:amvera
 
 run:
   scriptName: server/amvera.mjs
