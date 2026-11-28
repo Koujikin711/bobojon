@@ -2,9 +2,14 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { db } from "../db";
 import type { AppSettings } from "../types";
+import { useAuth } from "../context/AuthContext";
 import {
   becomeShopServer,
+  canBecomeServer,
   connectToLanServer,
+  discoverRemoteLaptopServer,
+  isLaptopApp,
+  isMonoblockApp,
   pullSync,
   pushSync,
   saveLocalBackup,
@@ -12,15 +17,21 @@ import {
 } from "../core/sync";
 
 export function SettingsPage() {
+  const { user } = useAuth();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [msg, setMsg] = useState("");
   const [syncReady, setSyncReady] = useState(false);
   const [version, setVersion] = useState("");
   const [lanUrl, setLanUrl] = useState("");
+  const [tunnelUrl, setTunnelUrl] = useState("");
+  const [tunnelStatus, setTunnelStatus] = useState("");
   const [isServer, setIsServer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [connectUrl, setConnectUrl] = useState("");
   const isElectron = !!window.electronAPI?.isElectron;
+  const monoblock = isMonoblockApp();
+  const laptop = isLaptopApp();
+  const showMakeServer = canBecomeServer(user?.role);
 
   useEffect(() => {
     db.settings.get("main").then((s) => {
@@ -28,17 +39,25 @@ export function SettingsPage() {
       if (s?.syncUrl) setConnectUrl(s.syncUrl);
       if (s?.isShopServer) setIsServer(true);
       if (s?.lanServerUrl) setLanUrl(s.lanServerUrl);
+      if (s?.tunnelUrl) setTunnelUrl(s.tunnelUrl);
     });
     window.electronAPI?.isSyncServerReady().then(setSyncReady).catch(() => setSyncReady(false));
     window.electronAPI?.getAppVersion().then(setVersion).catch(() => setVersion("web"));
-    window.electronAPI?.getLanSyncUrl().then((u) => {
-      if (u) setLanUrl(u);
-    }).catch(() => undefined);
-    window.electronAPI?.getServerMode().then((m) => {
-      if (m?.isShopServer) setIsServer(true);
-      if (m?.lanUrl) setLanUrl(m.lanUrl);
-    }).catch(() => undefined);
-  }, []);
+
+    const refreshMode = () => {
+      window.electronAPI?.getServerMode().then((m) => {
+        if (m?.isShopServer) setIsServer(true);
+        if (m?.lanUrl) setLanUrl(m.lanUrl);
+        if (m?.tunnelUrl) setTunnelUrl(m.tunnelUrl);
+        if (m?.tunnelStatus) setTunnelStatus(m.tunnelStatus);
+      }).catch(() => undefined);
+    };
+    refreshMode();
+    const timer = laptop ? window.setInterval(refreshMode, 5000) : undefined;
+    return () => {
+      if (timer) window.clearInterval(timer);
+    };
+  }, [laptop]);
 
   async function save() {
     if (!settings) return;
@@ -49,13 +68,14 @@ export function SettingsPage() {
 
   async function onBecomeServer() {
     setBusy(true);
-    setMsg("Перенос всех данных с Amvera и настройка сервера моноблока…");
+    setMsg("Перенос всех данных с Amvera и запуск фонового сервера + интернет-туннеля на ноутбуке…");
     try {
       const r = await becomeShopServer(settings?.shopName);
       setMsg(r.message);
       if (r.ok) {
         setIsServer(true);
         if (r.lanUrl) setLanUrl(r.lanUrl);
+        if (r.tunnelUrl) setTunnelUrl(r.tunnelUrl);
         const next = await db.settings.get("main");
         if (next) {
           setSettings(next);
@@ -67,7 +87,20 @@ export function SettingsPage() {
     }
   }
 
-  async function onConnectPhone() {
+  async function onRestartTunnel() {
+    setBusy(true);
+    setMsg("Перезапуск интернет-туннеля Cloudflare…");
+    try {
+      await fetch("http://127.0.0.1:3851/api/system/tunnel-restart", { method: "POST" });
+      setMsg("Туннель перезапускается — новая интернет-ссылка появится через 15–30 секунд.");
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onConnectRemote() {
     setBusy(true);
     try {
       const r = await connectToLanServer(connectUrl);
@@ -79,93 +112,171 @@ export function SettingsPage() {
     }
   }
 
+  async function onAutoFindLaptop() {
+    setBusy(true);
+    setMsg("Поиск сервера ноутбука владельца через интернет (ntfy / Amvera)…");
+    try {
+      const found = await discoverRemoteLaptopServer(null);
+      if (!found) {
+        setMsg("Сервер ноутбука владельца пока не обнаружен в сети. Убедитесь, что ноутбук включён и на нём нажали «Сделать сервером».");
+        return;
+      }
+      setConnectUrl(found);
+      const r = await connectToLanServer(found);
+      setMsg(r.message);
+      const next = await db.settings.get("main");
+      if (next) setSettings(next);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!settings) return <div>Загрузка…</div>;
 
-  const qrSrc = lanUrl
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(lanUrl)}`
+  const primaryRemoteUrl = tunnelUrl || lanUrl;
+  const qrSrc = primaryRemoteUrl
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(primaryRemoteUrl)}`
     : "";
 
   return (
     <div className="page">
       <div className="page-head">
-        <h1>Настройки и сервер моноблока</h1>
+        <h1>Настройки</h1>
         <Link to="/install" className="btn secondary" style={{ textDecoration: "none" }}>
-          🖥📱 Ссылки для установки (Моноблок / Android)
+          💻🖥📱 Установка (Ноутбук / Моноблок / Android)
         </Link>
       </div>
 
-      <div className="card stack" style={{ maxWidth: 740, borderColor: "var(--accent)", borderWidth: 2 }}>
-        <h2 style={{ margin: 0 }}>Сервер магазина на моноблоке (1 клик без терминала)</h2>
-        <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>
-          При нажатии <strong>«Сделать сервером»</strong> моноблок забирает и объединяет все данные с облака Amvera и локальной базы,
-          включает локальный сервер на порту <code>3851</code> и сообщает облаку Amvera новый адрес.
-          Моноблок и все Android-телефоны в Wi‑Fi сети автоматически переключаются на этот моноблок без потери данных!
-        </p>
-        {isElectron && (
+      {/* Блок «Сделать сервером» — ТОЛЬКО для владельца (director) в программе для ноутбука Windows */}
+      {showMakeServer && (
+        <div className="card stack" style={{ maxWidth: 760, borderColor: "var(--accent)", borderWidth: 2 }}>
+          <h2 style={{ margin: 0 }}>Сервер магазина на ноутбуке владельца (фоновый режим + интернет-туннель)</h2>
+          <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+            Одна кнопка без терминала: этот ноутбук забирает и объединяет все данные с облака Amvera,
+            запускает <strong>независимый фоновый сервер</strong> и <strong>интернет-туннель Cloudflare</strong> (как в проекте «Шины»).
+            <br />
+            <strong>Окно программы «Бобочон» держать открытым не нужно!</strong> Пока ноутбук включён и подключён к интернету,
+            сервер работает скрыто в фоне, а Моноблок в магазине и все Android-телефоны подключаются к нему удалённо через интернет!
+          </p>
           <div className="muted" style={{ fontSize: 13 }}>
-            Локальный сервер моноблока: <strong>{syncReady ? "работает" : "готов к запуску"}</strong> · версия {version || "1.0.0"}
-            {isServer ? " · режим: ГЛАВНЫЙ СЕРВЕР МАГАЗИНА" : ""}
+            Фоновый сервер ноутбука: <strong>{syncReady ? "работает" : "готов к запуску"}</strong> · версия {version || "1.1.0"}
+            {isServer ? " · ✓ РЕЖИМ ГЛАВНОГО СЕРВЕРА АКТИВЕН (работает даже при закрытом окне)" : ""}
           </div>
-        )}
-        <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
-          <button className="btn" type="button" disabled={busy} onClick={onBecomeServer}>
-            {busy ? "Настройка сервера…" : isServer ? "Обновить сервер моноблока и синхронизировать" : "Сделать этот моноблок сервером"}
-          </button>
-          {isElectron && (
-            <>
-              <button className="btn secondary" type="button" onClick={() => window.electronAPI?.openCustomerScreen?.()}>
-                Открыть 2-й экран покупателя
+          <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+            <button className="btn" type="button" disabled={busy} onClick={onBecomeServer}>
+              {busy
+                ? "Настройка фонового сервера…"
+                : isServer
+                  ? "Обновить сервер и синхронизировать данные"
+                  : "Сделать сервером"}
+            </button>
+            {isServer && (
+              <button className="btn secondary" type="button" disabled={busy} onClick={onRestartTunnel}>
+                Перезапустить интернет-туннель
               </button>
-              <button className="btn secondary" type="button" onClick={() => window.electronAPI?.swapScreens?.()}>
-                Поменять экраны (F8)
-              </button>
-            </>
+            )}
+          </div>
+
+          {(tunnelUrl || lanUrl) && (
+            <div className="stack" style={{ gap: 10, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+              <div className="stack" style={{ gap: 4 }}>
+                <div>
+                  🌐 <strong>Интернет-ссылка (для Моноблока и телефонов без Wi‑Fi, из любого места):</strong>{" "}
+                  {tunnelUrl ? (
+                    <strong style={{ color: "var(--accent)", wordBreak: "break-all" }}>{tunnelUrl}</strong>
+                  ) : (
+                    <span className="muted">
+                      {tunnelStatus === "starting"
+                        ? "запускается cloudflared (подождите 15–30 сек)…"
+                        : "ожидание интернет-туннеля…"}
+                    </span>
+                  )}
+                </div>
+                {lanUrl && (
+                  <div>
+                    📶 <strong>Локальный Wi‑Fi адрес:</strong> <code style={{ wordBreak: "break-all" }}>{lanUrl}</code>
+                  </div>
+                )}
+              </div>
+
+              {qrSrc && (
+                <div className="row" style={{ gap: 16, alignItems: "center" }}>
+                  <img
+                    src={qrSrc}
+                    alt="QR сервера ноутбука"
+                    width={180}
+                    height={180}
+                    style={{ borderRadius: 12, background: "#fff", border: "1px solid var(--border)", padding: 6 }}
+                  />
+                  <div className="stack" style={{ gap: 8 }}>
+                    <div className="muted" style={{ fontSize: 13 }}>
+                      Моноблок и Android-телефоны переключаются на этот ноутбук автоматически через интернет.
+                      Также можно отсканировать QR-код камерой телефона.
+                    </div>
+                    <button
+                      className="btn secondary"
+                      type="button"
+                      style={{ alignSelf: "flex-start" }}
+                      onClick={async () => {
+                        await navigator.clipboard?.writeText(primaryRemoteUrl);
+                        setMsg("Ссылка скопирована в буфер обмена");
+                      }}
+                    >
+                      Скопировать ссылку {primaryRemoteUrl}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
-        {lanUrl && (
-          <div className="stack" style={{ gap: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
-            <div>
-              Адрес локального сервера для Android-телефонов: <strong style={{ wordBreak: "break-all" }}>{lanUrl}</strong>
-            </div>
-            {qrSrc && (
-              <img src={qrSrc} alt="QR сервера" width={200} height={200} style={{ borderRadius: 12, background: "#fff", border: "1px solid var(--border)", padding: 6 }} />
-            )}
-            <div className="muted" style={{ fontSize: 13 }}>
-              Телефоны, которые уже открыты в том же Wi‑Fi, переключатся на <code>{lanUrl}</code> автоматически. Также можно отсканировать QR-код камерой телефона.
-            </div>
-            <button
-              className="btn secondary"
-              type="button"
-              style={{ alignSelf: "flex-start" }}
-              onClick={async () => {
-                await navigator.clipboard?.writeText(lanUrl);
-                setMsg("Адрес сервера скопирован в буфер обмена");
-              }}
-            >
-              Скопировать адрес {lanUrl}
+      )}
+
+      {/* На Моноблоке POS: управление двумя экранами */}
+      {monoblock && (
+        <div className="card stack" style={{ maxWidth: 740 }}>
+          <h2 style={{ margin: 0 }}>Кассовый моноблок (2 экрана)</h2>
+          <p className="muted" style={{ margin: 0 }}>
+            Моноблок автоматически подключается через интернет к серверу на ноутбуке владельца.
+          </p>
+          <div className="row" style={{ gap: 10 }}>
+            <button className="btn secondary" type="button" onClick={() => window.electronAPI?.openCustomerScreen?.()}>
+              Открыть 2-й экран покупателя
+            </button>
+            <button className="btn secondary" type="button" onClick={() => window.electronAPI?.swapScreens?.()}>
+              Поменять экраны кассира и покупателя (F8)
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      <div className="card stack" style={{ maxWidth: 740 }}>
-        <h2 style={{ margin: 0 }}>Ручное подключение телефона к серверу моноблока</h2>
-        <p className="muted" style={{ margin: 0 }}>
-          Обычно телефон переключается на моноблок автоматически. Если нужно подключить вручную — введите адрес с экрана моноблока:
-        </p>
-        <label className="stack" style={{ gap: 4 }}>
-          <span className="muted">Адрес сервера моноблока (IP:3851)</span>
-          <input
-            className="input"
-            placeholder="Например: http://192.168.1.10:3851"
-            value={connectUrl}
-            onChange={(e) => setConnectUrl(e.target.value)}
-          />
-        </label>
-        <button className="btn secondary" type="button" disabled={busy || !connectUrl.trim()} onClick={onConnectPhone}>
-          Подключиться к серверу и синхронизировать данные
-        </button>
-      </div>
+      {/* Подключение к серверу ноутбука владельца (на Моноблоке и телефонах) */}
+      {!showMakeServer && (
+        <div className="card stack" style={{ maxWidth: 740 }}>
+          <h2 style={{ margin: 0 }}>Подключение к серверу ноутбука владельца</h2>
+          <p className="muted" style={{ margin: 0 }}>
+            Когда владелец нажимает «Сделать сервером» на своём ноутбуке, это устройство переключается на него через интернет автоматически.
+            Вы также можете найти сервер ноутбука кнопкой ниже или указать ссылку вручную:
+          </p>
+          <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+            <button className="btn" type="button" disabled={busy} onClick={onAutoFindLaptop}>
+              🔍 Найти сервер ноутбука в интернете автоматически
+            </button>
+          </div>
+          <label className="stack" style={{ gap: 4 }}>
+            <span className="muted">Или укажите интернет-ссылку / IP ноутбука вручную</span>
+            <input
+              className="input"
+              placeholder="Например: https://xxxx.trycloudflare.com или http://192.168.1.10:3851"
+              value={connectUrl}
+              onChange={(e) => setConnectUrl(e.target.value)}
+            />
+          </label>
+          <button className="btn secondary" type="button" disabled={busy || !connectUrl.trim()} onClick={onConnectRemote}>
+            Подключиться по указанному адресу
+          </button>
+        </div>
+      )}
 
       <div className="card stack" style={{ maxWidth: 640 }}>
         <h2 style={{ margin: 0 }}>Параметры кассы и чека</h2>
@@ -182,7 +293,7 @@ export function SettingsPage() {
           <input className="input" placeholder="Например: Спасибо за покупку!" value={settings.receiptFooter} onChange={(e) => setSettings({ ...settings, receiptFooter: e.target.value })} />
         </label>
         <label className="stack" style={{ gap: 4 }}>
-          <span className="muted">Текущий URL синхронизации</span>
+          <span className="muted">Текущий сервер синхронизации</span>
           <input className="input" placeholder="https://bobojon-koujikin.mia0.amvera.tech" value={settings.syncUrl} onChange={(e) => setSettings({ ...settings, syncUrl: e.target.value })} />
         </label>
         <button className="btn" type="button" onClick={save}>Сохранить настройки</button>

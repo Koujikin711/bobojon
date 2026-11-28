@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { becomeShopServer, connectToLanServer } from "../core/sync";
+import { useAuth } from "../context/AuthContext";
+import { becomeShopServer, canBecomeServer, connectToLanServer, discoverRemoteLaptopServer } from "../core/sync";
 import { db } from "../db";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -8,21 +9,25 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const WIN_ZIP_HREF = "/downloads/Bobojon-POS-Terminal-win64.zip";
-const WIN_CMD_HREF = "/downloads/Install-Bobojon-POS.cmd";
+const LAPTOP_ZIP_HREF = "/downloads/Bobojon-Windows-Laptop-win64.zip";
+const LAPTOP_CMD_HREF = "/downloads/Install-Bobojon-Windows.cmd";
+const MONOBLOCK_ZIP_HREF = "/downloads/Bobojon-POS-Terminal-win64.zip";
+const MONOBLOCK_CMD_HREF = "/downloads/Install-Bobojon-POS.cmd";
+const ANDROID_APK_HREF = "/downloads/Bobojon.apk";
 
 export function InstallPage() {
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const focusPlatform = searchParams.get("platform");
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installMsg, setInstallMsg] = useState("");
   const [serverRedirectUrl, setServerRedirectUrl] = useState("");
   const [busy, setBusy] = useState(false);
-  const isElectron = !!window.electronAPI?.isElectron;
+  const showMakeServer = canBecomeServer(user?.role);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "https://bobojon-koujikin.mia0.amvera.tech";
-  const androidInstallUrl = serverRedirectUrl || origin;
-  const qrAndroid = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(androidInstallUrl)}`;
+  const apkFullUrl = `${origin.replace(/\/$/, "")}${ANDROID_APK_HREF}`;
+  const qrAndroid = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(apkFullUrl)}`;
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -31,23 +36,21 @@ export function InstallPage() {
     };
     window.addEventListener("beforeinstallprompt", handler);
 
-    fetch("/server-redirect")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.redirect?.lanServerUrl) {
-          setServerRedirectUrl(d.redirect.lanServerUrl);
-        }
+    discoverRemoteLaptopServer(null)
+      .then((found) => {
+        if (found) setServerRedirectUrl(found);
       })
       .catch(() => undefined);
 
     db.settings.get("main").then((s) => {
-      if (s?.lanServerUrl) setServerRedirectUrl(s.lanServerUrl);
+      if (s?.tunnelUrl) setServerRedirectUrl(s.tunnelUrl);
+      else if (s?.lanServerUrl) setServerRedirectUrl(s.lanServerUrl);
     });
 
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
 
-  async function handleAndroidInstall() {
+  async function handleAndroidPwaInstall() {
     if (deferredPrompt) {
       await deferredPrompt.prompt();
       const choice = await deferredPrompt.userChoice;
@@ -58,28 +61,32 @@ export function InstallPage() {
       return;
     }
     setInstallMsg(
-      "В браузере Chrome на Android нажмите меню ⋮ (три точки в правом верхнем углу) → «Установить приложение» (или «Добавить на главный экран»). Иконка «Бобочон» появится на рабочем столе телефона!"
+      "Нажмите «🤖 Скачать Bobojon.apk» выше для установки приложения, либо в браузере Chrome нажмите меню ⋮ → «Установить приложение»."
     );
   }
 
-  async function handleMakeMonoblockServer() {
+  async function handleMakeLaptopServer() {
     setBusy(true);
-    setInstallMsg("Перенос данных с Amvera и запуск сервера моноблока…");
+    setInstallMsg("Перенос данных с Amvera и запуск фонового сервера + интернет-туннеля на ноутбуке владельца…");
     try {
       const s = await db.settings.get("main");
       const res = await becomeShopServer(s?.shopName || "Бобочон");
       setInstallMsg(res.message);
-      if (res.lanUrl) setServerRedirectUrl(res.lanUrl);
+      if (res.tunnelUrl || res.lanUrl) setServerRedirectUrl(res.tunnelUrl || res.lanUrl || "");
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleSwitchPhoneToMonoblock() {
-    if (!serverRedirectUrl) return;
+  async function handleSwitchToLaptopServer() {
     setBusy(true);
     try {
-      const res = await connectToLanServer(serverRedirectUrl);
+      const target = serverRedirectUrl || (await discoverRemoteLaptopServer(null));
+      if (!target) {
+        setInstallMsg("Сервер ноутбука владельца пока не найден. Убедитесь, что ноутбук включён и на нём нажали «Сделать сервером».");
+        return;
+      }
+      const res = await connectToLanServer(target);
       setInstallMsg(res.message);
     } finally {
       setBusy(false);
@@ -88,78 +95,80 @@ export function InstallPage() {
 
   return (
     <div className="login-wrap" style={{ alignItems: "flex-start", padding: "24px 16px", overflowY: "auto" }}>
-      <div className="stack" style={{ maxWidth: 820, width: "100%", margin: "0 auto", gap: 18 }}>
+      <div className="stack" style={{ maxWidth: 860, width: "100%", margin: "0 auto", gap: 18 }}>
         <div className="card stack" style={{ gap: 10 }}>
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap" }}>
             <div>
               <div className="muted" style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 700 }}>
-                Бобочон POS — Моноблок и Android
+                Бобочон — 3 программы для магазина
               </div>
-              <h1 style={{ margin: "4px 0 0", fontSize: 26 }}>Установка программы моноблока и приложения для телефона</h1>
+              <h1 style={{ margin: "4px 0 0", fontSize: 25 }}>Установка: Ноутбук владельца · Моноблок POS · Android</h1>
             </div>
-            <Link to="/login" className="btn secondary" style={{ textDecoration: "none" }}>
-              ← В кассу / Вход
+            <Link to={user ? "/" : "/login"} className="btn secondary" style={{ textDecoration: "none" }}>
+              ← {user ? "Вернуться в программу" : "Вход в программу"}
             </Link>
           </div>
-          <p className="muted" style={{ margin: 0 }}>
-            Все данные (товары, остатки, продажи, приходы, долги) автоматически сохраняются при переходе с облака Amvera на локальный сервер моноблока.
+          <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>
+            1) На <strong>ноутбук владельца</strong> ставится программа для Windows (внутри под паролем директора есть кнопка <strong>«Сделать сервером»</strong> — сервер работает в фоне даже при закрытом окне!).
+            <br />
+            2) На <strong>кассовый моноблок</strong> ставится двухэкранная программа Моноблока POS (Кассир + Экран покупателя, F8).
+            <br />
+            3) На <strong>телефоны Android</strong> ставится приложение <code>Bobojon.apk</code>. Моноблок и телефоны автоматически подключаются к ноутбуку владельца через интернет с сохранением всех данных!
           </p>
         </div>
 
-        {/* Блок 1: Программа для моноблока Windows */}
+        {/* 1. Программа для Ноутбука владельца (Windows) */}
         <section
           className="card stack"
           style={{
             gap: 14,
-            border: focusPlatform === "windows" ? "2px solid var(--accent)" : undefined,
+            border: focusPlatform === "laptop" || focusPlatform === "windows" ? "2px solid var(--accent)" : undefined,
           }}
         >
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <div>
-              <span
-                style={{
-                  display: "inline-block",
-                  padding: "3px 10px",
-                  borderRadius: 99,
-                  background: "rgba(2, 132, 199, 0.12)",
-                  color: "var(--accent)",
-                  fontSize: 12,
-                  fontWeight: 700,
-                  marginBottom: 6,
-                }}
-              >
-                Windows 10 / 11 x64 · Двухэкранный POS-терминал
-              </span>
-              <h2 style={{ margin: 0, fontSize: 22 }}>🖥 Программа Бобочон POS для моноблока</h2>
-            </div>
+          <div>
+            <span
+              style={{
+                display: "inline-block",
+                padding: "3px 10px",
+                borderRadius: 99,
+                background: "rgba(14, 165, 233, 0.14)",
+                color: "var(--accent)",
+                fontSize: 12,
+                fontWeight: 700,
+                marginBottom: 6,
+              }}
+            >
+              1. Ноутбук владельца / ПК (Windows 10 / 11 x64) · Главный сервер в фоне
+            </span>
+            <h2 style={{ margin: 0, fontSize: 22 }}>💻 Программа для Ноутбука владельца (Windows)</h2>
           </div>
 
           <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-            Готовая программа специально для сенсорного кассового моноблока (по образцу Kabir POS):
-            открывается на весь экран, автоматически выводит <strong>Экран покупателя</strong> на второй монитор моноблока,
-            имеет кнопку <strong>«Поменять экраны (F8)»</strong> и кнопку <strong>«Сделать сервером»</strong> без единой команды в терминале.
+            Программа для ноутбука владельца. Когда владелец входит под своим паролем (<code>director</code>), в меню и настройках доступна кнопка <strong>«Сделать сервером»</strong>.
+            После одного нажатия ноутбук сохраняет все данные с Amvera и запускает фоновый сервер + интернет-туннель (по образцу проекта «Шины»).
+            <strong> Держать окно программы открытым не нужно</strong> — пока ноутбук включён и подключён к интернету, сервер работает в фоне!
           </p>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
             <a
               className="btn"
-              href={WIN_ZIP_HREF}
-              download="Bobojon-POS-Terminal-win64.zip"
+              href={LAPTOP_ZIP_HREF}
+              download="Bobojon-Windows-Laptop-win64.zip"
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
-              ⬇ Скачать программу для моноблока (ZIP)
+              ⬇ Скачать программу для Ноутбука (ZIP)
             </a>
             <a
               className="btn secondary"
-              href={WIN_CMD_HREF}
-              download="Install-Bobojon-POS.cmd"
+              href={LAPTOP_CMD_HREF}
+              download="Install-Bobojon-Windows.cmd"
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
-              ⚡ Скачать автоустановщик в 1 клик (.cmd)
+              ⚡ Автоустановщик для Ноутбука в 1 клик (.cmd)
             </a>
           </div>
 
-          {isElectron && (
+          {showMakeServer && (
             <div
               className="stack"
               style={{
@@ -170,36 +179,68 @@ export function InstallPage() {
                 border: "1px solid #86efac",
               }}
             >
-              <strong>Вы уже в программе моноблока Бобочон POS!</strong>
-              <p className="muted" style={{ margin: 0 }}>
-                Нажмите кнопку ниже, чтобы сделать этот моноблок главным сервером магазина: данные с Amvera объединятся с локальной базой, а все Android-телефоны автоматически переключатся на этот моноблок.
-              </p>
-              <button className="btn" type="button" disabled={busy} onClick={handleMakeMonoblockServer}>
-                {busy ? "Настройка сервера…" : "Сделать этот моноблок сервером"}
+              <strong>Вы вошли как директор в программе для ноутбука!</strong>
+              <button className="btn" type="button" disabled={busy} onClick={handleMakeLaptopServer}>
+                {busy ? "Настройка фонового сервера…" : "Сделать этот ноутбук сервером"}
               </button>
             </div>
           )}
+        </section>
 
-          <div className="stack" style={{ gap: 6, background: "#f8fafc", padding: 14, borderRadius: 12, border: "1px solid var(--border)" }}>
-            <strong style={{ fontSize: 14 }}>Как установить на моноблок за 30 секунд:</strong>
-            <ol className="muted" style={{ margin: 0, paddingLeft: 20, lineHeight: 1.6, fontSize: 13 }}>
-              <li>
-                Скачайте <strong>Install-Bobojon-POS.cmd</strong> (он сам скачает и распакует программу в <code>C:\BobojonPOS</code>) или скачайте архив <strong>Bobojon-POS-Terminal-win64.zip</strong> и запустите внутри <code>Install-Bobojon-POS.cmd</code>.
-              </li>
-              <li>
-                На рабочем столе и в меню «Пуск» появится ярлык <strong>«Бобочон POS»</strong>, программа запустится автоматически.
-              </li>
-              <li>
-                В программе нажмите кнопку <strong>«Сделать сервером»</strong> (в левом меню, в кассе или в Настройках) — моноблок станет локальным сервером магазина, сохранив все товары и продажи с Amvera.
-              </li>
-            </ol>
-            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-              Горячие клавиши моноблока: <code>F8</code> или кнопка «Поменять экраны» — поменять мониторы кассира и покупателя · <code>F5</code> — обновить · <code>Ctrl+Shift+S</code> — окно настройки адреса сервера.
-            </div>
+        {/* 2. Программа для Моноблока POS (2 экрана, по образцу Kabir POS) */}
+        <section
+          className="card stack"
+          style={{
+            gap: 14,
+            border: focusPlatform === "monoblock" ? "2px solid var(--accent)" : undefined,
+          }}
+        >
+          <div>
+            <span
+              style={{
+                display: "inline-block",
+                padding: "3px 10px",
+                borderRadius: 99,
+                background: "rgba(168, 85, 247, 0.14)",
+                color: "#7e22ce",
+                fontSize: 12,
+                fontWeight: 700,
+                marginBottom: 6,
+              }}
+            >
+              2. Кассовый Моноблок (Windows 10 / 11 x64) · Двухэкранный POS-терминал
+            </span>
+            <h2 style={{ margin: 0, fontSize: 22 }}>🖥 Программа Бобочон POS для Моноблока (2 экрана)</h2>
+          </div>
+
+          <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+            Отдельная программа специально для кассового моноблока в магазине (по образцу <code>Kabir POS</code>):
+            открывается на весь экран, автоматически выводит <strong>Экран покупателя</strong> на второй монитор моноблока,
+            имеет кнопку <strong>«Поменять экраны (F8)»</strong> и сенсорную клавиатуру.
+            Кнопки «Сделать сервером» на моноблоке нет — моноблок сам автоматически подключается через интернет к серверу на ноутбуке владельца!
+          </p>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
+            <a
+              className="btn"
+              href={MONOBLOCK_ZIP_HREF}
+              download="Bobojon-POS-Terminal-win64.zip"
+              style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
+            >
+              ⬇ Скачать программу для Моноблока POS (ZIP)
+            </a>
+            <a
+              className="btn secondary"
+              href={MONOBLOCK_CMD_HREF}
+              download="Install-Bobojon-POS.cmd"
+              style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
+            >
+              ⚡ Автоустановщик для Моноблока в 1 клик (.cmd)
+            </a>
           </div>
         </section>
 
-        {/* Блок 2: Установка на Android */}
+        {/* 3. Приложение для Android */}
         <section
           className="card stack"
           style={{
@@ -213,57 +254,61 @@ export function InstallPage() {
                 display: "inline-block",
                 padding: "3px 10px",
                 borderRadius: 99,
-                background: "rgba(22, 163, 74, 0.12)",
+                background: "rgba(22, 163, 74, 0.14)",
                 color: "#15803d",
                 fontSize: 12,
                 fontWeight: 700,
                 marginBottom: 6,
               }}
             >
-              Android · Смартфон / Планшет (PWA)
+              3. Телефон / Планшет Android · Удалённая работа через интернет
             </span>
-            <h2 style={{ margin: 0, fontSize: 22 }}>📱 Установка на телефон Android</h2>
+            <h2 style={{ margin: 0, fontSize: 22 }}>📱 Приложение для Android (Bobojon.apk и PWA)</h2>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "center" }}>
             <div className="stack" style={{ gap: 10 }}>
               <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-                Откройте эту страницу на телефоне Android в браузере Chrome и нажмите кнопку ниже (или отсканируйте QR-код камерой телефона).
-                Когда на моноблоке нажмут <strong>«Сделать сервером»</strong>, телефон в одной Wi‑Fi сети автоматически переключится с Amvera на моноблок без потери данных!
+                Скачайте готовое приложение <strong>Bobojon.apk</strong> (по образцу <code>Shiny.apk</code>) или установите веб-приложение в 1 клик.
+                Приложение ставится один раз и автоматически подключается через интернет к серверу на ноутбуке владельца из любого города и любой сети!
               </p>
 
-              <div className="row" style={{ gap: 10 }}>
-                <button className="btn" type="button" onClick={handleAndroidInstall} style={{ padding: "13px 18px", fontSize: 15 }}>
-                  📲 Установить приложение на Android
+              <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+                <a
+                  className="btn"
+                  href={ANDROID_APK_HREF}
+                  download="Bobojon.apk"
+                  style={{ textDecoration: "none", padding: "13px 18px", fontSize: 15 }}
+                >
+                  🤖 Скачать на Android (Bobojon.apk)
+                </a>
+                <button className="btn secondary" type="button" onClick={handleAndroidPwaInstall} style={{ padding: "13px 16px", fontSize: 14 }}>
+                  📲 Установить через браузер (PWA)
                 </button>
                 {serverRedirectUrl && (
                   <button
                     className="btn secondary"
                     type="button"
                     disabled={busy}
-                    onClick={handleSwitchPhoneToMonoblock}
+                    onClick={handleSwitchToLaptopServer}
                     style={{ padding: "13px 16px", fontSize: 14 }}
                   >
-                    🔄 Подключить телефон к моноблоку ({serverRedirectUrl.replace(/^https?:\/\//, "")})
+                    🔄 Подключиться к ноутбуку ({serverRedirectUrl.replace(/^https?:\/\//, "")})
                   </button>
                 )}
-              </div>
-
-              <div className="muted" style={{ fontSize: 12, wordBreak: "break-all" }}>
-                Прямая ссылка для Android: <a href={androidInstallUrl}>{androidInstallUrl}/#/install?platform=android</a>
               </div>
             </div>
 
             <div style={{ textAlign: "center" }}>
               <img
                 src={qrAndroid}
-                alt="QR для Android"
-                width={160}
-                height={160}
+                alt="QR для скачивания Bobojon.apk"
+                width={156}
+                height={156}
                 style={{ borderRadius: 12, border: "1px solid var(--border)", background: "#fff", padding: 6 }}
               />
               <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-                Сканируйте с Android
+                QR для скачивания APK
               </div>
             </div>
           </div>

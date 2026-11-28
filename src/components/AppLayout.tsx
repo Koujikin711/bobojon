@@ -23,7 +23,7 @@ import { useAuth } from "../context/AuthContext";
 import { ROLE_LABELS } from "../types";
 import type { Permission } from "../core/permissions";
 import { db } from "../db";
-import { becomeShopServer } from "../core/sync";
+import { becomeShopServer, canBecomeServer, isLaptopApp, isMonoblockApp } from "../core/sync";
 
 const NAV: Array<{ to: string; label: string; icon: typeof ShoppingCart; perm: Permission }> = [
   { to: "/", label: "Обзор", icon: LayoutDashboard, perm: "analytics" },
@@ -44,43 +44,48 @@ export function AppLayout() {
   const { user, logout, allow } = useAuth();
   const [serverLabel, setServerLabel] = useState("Облако Amvera");
   const [lanUrl, setLanUrl] = useState("");
+  const [tunnelUrl, setTunnelUrl] = useState("");
   const [isShopServer, setIsShopServer] = useState(false);
   const [serverBusy, setServerBusy] = useState(false);
   const [serverToast, setServerToast] = useState("");
-  const isElectron = !!window.electronAPI?.isElectron;
+  const monoblock = isMonoblockApp();
+  const laptop = isLaptopApp();
+  const showMakeServer = canBecomeServer(user?.role);
 
   useEffect(() => {
     const refreshStatus = async () => {
       const s = await db.settings.get("main");
-      if (s?.isShopServer && s?.lanServerUrl) {
-        setIsShopServer(true);
-        setLanUrl(s.lanServerUrl);
-        setServerLabel(`Сервер: ${s.lanServerUrl.replace(/^https?:\/\//, "")}`);
-      } else if (s?.syncUrl && !s.syncUrl.includes("amvera")) {
-        setLanUrl(s.syncUrl);
-        setServerLabel(`ПК-сервер: ${s.syncUrl.replace(/^https?:\/\//, "")}`);
-      } else {
-        setServerLabel("Облако Amvera");
-      }
-      if (window.electronAPI?.getServerMode) {
+      if (laptop && window.electronAPI?.getServerMode) {
         const mode = await window.electronAPI.getServerMode().catch(() => null);
         if (mode?.isShopServer) {
           setIsShopServer(true);
-          if (mode.lanUrl) {
-            setLanUrl(mode.lanUrl);
-            setServerLabel(`Сервер: ${mode.lanUrl.replace(/^https?:\/\//, "")}`);
-          }
+          if (mode.tunnelUrl) setTunnelUrl(mode.tunnelUrl);
+          if (mode.lanUrl) setLanUrl(mode.lanUrl);
+          setServerLabel(
+            mode.tunnelUrl
+              ? `Сервер (интернет): ${mode.tunnelUrl.replace(/^https?:\/\//, "")}`
+              : `Сервер (фоновый): ${(mode.lanUrl || "127.0.0.1:3851").replace(/^https?:\/\//, "")}`,
+          );
+          return;
         }
+      }
+      if (s?.syncUrl && !s.syncUrl.includes("amvera")) {
+        const clean = s.syncUrl.replace(/^https?:\/\//, "");
+        setServerLabel(s.syncUrl.includes("trycloudflare.com") ? `Ноутбук (интернет): ${clean}` : `Ноутбук: ${clean}`);
+      } else {
+        setServerLabel("Облако Amvera");
       }
     };
     void refreshStatus();
+    const timer = window.setInterval(refreshStatus, 8000);
     window.addEventListener("bobojon-server-switched", refreshStatus);
     window.addEventListener("bobojon-db-changed", refreshStatus);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener("bobojon-server-switched", refreshStatus);
       window.removeEventListener("bobojon-db-changed", refreshStatus);
     };
-  }, []);
+  }, [laptop]);
 
   if (!user) return null;
 
@@ -97,19 +102,24 @@ export function AppLayout() {
 
   async function handleMakeServer() {
     setServerBusy(true);
-    setServerToast("Перенос данных с Amvera и запуск сервера моноблока…");
+    setServerToast("Настройка фонового сервера и интернет-туннеля на ноутбуке владельца…");
     try {
       const s = await db.settings.get("main");
       const res = await becomeShopServer(s?.shopName || "Бобочон");
       setServerToast(res.message);
-      if (res.ok && res.lanUrl) {
+      if (res.ok) {
         setIsShopServer(true);
-        setLanUrl(res.lanUrl);
-        setServerLabel(`Сервер: ${res.lanUrl.replace(/^https?:\/\//, "")}`);
+        if (res.lanUrl) setLanUrl(res.lanUrl);
+        if (res.tunnelUrl) setTunnelUrl(res.tunnelUrl);
+        setServerLabel(
+          res.tunnelUrl
+            ? `Сервер (интернет): ${res.tunnelUrl.replace(/^https?:\/\//, "")}`
+            : `Сервер (фоновый): ${(res.lanUrl || "127.0.0.1:3851").replace(/^https?:\/\//, "")}`,
+        );
       }
     } finally {
       setServerBusy(false);
-      setTimeout(() => setServerToast(""), 7000);
+      setTimeout(() => setServerToast(""), 9000);
     }
   }
 
@@ -117,7 +127,7 @@ export function AppLayout() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <div className="brand">Бобочон POS</div>
+          <div className="brand">{monoblock ? "Бобочон POS" : "Бобочон"}</div>
           <div className="sidebar-who">{who}</div>
           <div
             style={{
@@ -147,10 +157,11 @@ export function AppLayout() {
 
         <NavLink to="/install" className={({ isActive }) => (isActive ? "active" : "")}>
           <Download size={18} />
-          Моноблок / Android
+          Установка (ПК / Моноблок / Android)
         </NavLink>
 
-        {isElectron && (
+        {/* ТОЛЬКО для владельца (director) на ноутбуке Windows: кнопка «Сделать сервером» */}
+        {showMakeServer && (
           <div className="stack" style={{ gap: 6, padding: "8px 4px", borderTop: "1px solid var(--border)" }}>
             <button
               type="button"
@@ -160,8 +171,18 @@ export function AppLayout() {
               style={{ fontSize: 12, padding: "8px 10px", display: "flex", alignItems: "center", gap: 6, justifyContent: "center" }}
             >
               <Server size={15} />
-              {serverBusy ? "Запуск…" : isShopServer ? `Сервер активен (${lanUrl.replace(/^https?:\/\//, "")})` : "Сделать сервером"}
+              {serverBusy
+                ? "Запуск…"
+                : isShopServer
+                  ? `Сервер в фоне (${(tunnelUrl || lanUrl || "активен").replace(/^https?:\/\//, "")})`
+                  : "Сделать сервером"}
             </button>
+          </div>
+        )}
+
+        {/* ТОЛЬКО на Моноблоке POS: управление двумя экранами (без кнопки «Сделать сервером») */}
+        {monoblock && (
+          <div className="stack" style={{ gap: 6, padding: "8px 4px", borderTop: "1px solid var(--border)" }}>
             <div className="row" style={{ gap: 4 }}>
               <button
                 type="button"

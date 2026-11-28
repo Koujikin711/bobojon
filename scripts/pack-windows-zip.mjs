@@ -1,8 +1,11 @@
 /**
- * Собирает:
- * - public/downloads/Bobojon-POS-Terminal-win64.zip (как Kabir-POS-Terminal-win64.zip — файлы в корне + Install-Bobojon-POS.cmd)
- * - public/downloads/Bobojon-Windows.zip (симлинк/копия для совместимости)
- * - public/downloads/Install-Bobojon-POS.cmd (автономный 1-клик установщик)
+ * Собирает два отдельных Windows-пакета:
+ * 1) Ноутбук владельца (Windows Desktop + кнопка «Сделать сервером» у директора + фоновый сервер):
+ *    - public/downloads/Bobojon-Windows-Laptop-win64.zip
+ *    - public/downloads/Install-Bobojon-Windows.cmd
+ * 2) Моноблок POS (Двухэкранный кассовый терминал по образцу Kabir POS, без кнопки «Сделать сервером»):
+ *    - public/downloads/Bobojon-POS-Terminal-win64.zip
+ *    - public/downloads/Install-Bobojon-POS.cmd
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -12,9 +15,9 @@ import { spawnSync } from "node:child_process";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const release = path.join(root, "release");
 const outDir = path.join(root, "public", "downloads");
-const staging = path.join(release, "bobojon-pos-stage");
+
+const laptopZipPath = path.join(outDir, "Bobojon-Windows-Laptop-win64.zip");
 const posZipPath = path.join(outDir, "Bobojon-POS-Terminal-win64.zip");
-const winZipPath = path.join(outDir, "Bobojon-Windows.zip");
 
 function findUnpacked() {
   if (!fs.existsSync(release)) return null;
@@ -34,11 +37,15 @@ function findUnpacked() {
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.copyFileSync(
+  path.join(root, "desktop", "Install-Bobojon-Windows.cmd"),
+  path.join(outDir, "Install-Bobojon-Windows.cmd"),
+);
+fs.copyFileSync(
   path.join(root, "desktop", "Install-Bobojon-POS.cmd"),
   path.join(outDir, "Install-Bobojon-POS.cmd"),
 );
 fs.copyFileSync(
-  path.join(root, "desktop", "Install-Bobojon.cmd"),
+  path.join(root, "desktop", "Install-Bobojon-Windows.cmd"),
   path.join(outDir, "Install-Bobojon.cmd"),
 );
 
@@ -48,35 +55,63 @@ if (!unpacked) {
   process.exit(1);
 }
 
-fs.rmSync(staging, { recursive: true, force: true });
-fs.mkdirSync(staging, { recursive: true });
-spawnSync("cp", ["-a", `${unpacked}/.`, staging], { stdio: "inherit" });
-fs.copyFileSync(path.join(root, "desktop", "Install-Bobojon-POS.cmd"), path.join(staging, "Install-Bobojon-POS.cmd"));
-fs.copyFileSync(path.join(root, "desktop", "Install-Bobojon.cmd"), path.join(staging, "Install-Bobojon.cmd"));
-fs.writeFileSync(
-  path.join(staging, "ПРОЧИТАЙ-МЕНЯ.txt"),
-  [
-    "Бобочон POS — Программа для моноблока Windows (x64)",
-    "===================================================",
+function buildVariantZip({ mode, zipPath, cmdFile, readmeLines }) {
+  const stageDir = path.join(release, `bobojon-${mode}-stage`);
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(stageDir, { recursive: true });
+  spawnSync("cp", ["-a", `${unpacked}/.`, stageDir], { stdio: "inherit" });
+
+  const resDir = path.join(stageDir, "resources");
+  fs.mkdirSync(resDir, { recursive: true });
+  fs.writeFileSync(path.join(resDir, "app-mode.json"), JSON.stringify({ appMode: mode }, null, 2), "utf8");
+
+  fs.copyFileSync(path.join(root, "desktop", cmdFile), path.join(stageDir, cmdFile));
+  fs.writeFileSync(path.join(stageDir, "ПРОЧИТАЙ-МЕНЯ.txt"), readmeLines.join("\r\n"), "utf8");
+
+  fs.rmSync(zipPath, { force: true });
+  const z = spawnSync("zip", ["-r", "-q", zipPath, "."], { cwd: stageDir, stdio: "inherit" });
+  if (z.status !== 0) {
+    console.error("Ошибка упаковки zip:", zipPath);
+    process.exit(1);
+  }
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  console.log(
+    `Успешно собрано [${mode}]:`,
+    zipPath,
+    `${(fs.statSync(zipPath).size / 1024 / 1024).toFixed(1)} MB`,
+  );
+}
+
+buildVariantZip({
+  mode: "laptop",
+  zipPath: laptopZipPath,
+  cmdFile: "Install-Bobojon-Windows.cmd",
+  readmeLines: [
+    "Бобочон — Программа для Ноутбука владельца (Windows x64)",
+    "========================================================",
+    "",
+    "1) Запустите Install-Bobojon-Windows.cmd (или Bobojon.exe).",
+    "2) Войдите под логином директора (director / 1234).",
+    "3) Нажмите кнопку «Сделать сервером» в левом меню или в Настройках.",
+    "4) Ноутбук автоматически сохранит все данные с Amvera и запустит скрытый фоновый сервер + интернет-туннель.",
+    "5) Окно программы на ноутбуке можно закрывать! Пока ноутбук включён и подключён к интернету,",
+    "   кассовый Моноблок и все Android-телефоны будут работать с этим ноутбуком удалённо через интернет.",
+    "",
+  ],
+});
+
+buildVariantZip({
+  mode: "monoblock",
+  zipPath: posZipPath,
+  cmdFile: "Install-Bobojon-POS.cmd",
+  readmeLines: [
+    "Бобочон POS — Программа для кассового Моноблока (2 экрана, Windows x64)",
+    "=======================================================================",
     "",
     "1) Запустите Install-Bobojon-POS.cmd (или Bobojon.exe).",
-    "2) На Рабочем столе и в меню «Пуск» появится ярлык «Бобочон POS».",
-    "3) Программа откроется на весь экран; если к моноблоку подключён второй экран покупателя — он откроется автоматически.",
-    "4) Чтобы поменять экраны кассира и покупателя местами — нажмите F8 или кнопку «Поменять экраны (F8)».",
-    "5) Нажмите кнопку «Сделать сервером» в левом меню, в кассе или в Настройках — моноблок станет сервером магазина,",
-    "   сохранит все данные с облака Amvera и автоматически переключит все Android-телефоны на этот моноблок!",
+    "2) Программа откроется на весь экран; второй экран покупателя откроется автоматически.",
+    "3) Чтобы поменять экраны кассира и покупателя местами — нажмите F8 или кнопку «Поменять экраны (F8)».",
+    "4) Моноблок автоматически подключается через интернет к серверу на ноутбуке владельца!",
     "",
-  ].join("\r\n"),
-  "utf8",
-);
-
-fs.rmSync(posZipPath, { force: true });
-fs.rmSync(winZipPath, { force: true });
-
-const z = spawnSync("zip", ["-r", "-q", posZipPath, "."], { cwd: staging, stdio: "inherit" });
-if (z.status !== 0) {
-  console.error("Ошибка упаковки zip");
-  process.exit(1);
-}
-fs.rmSync(staging, { recursive: true, force: true });
-console.log("Успешно собрано:", posZipPath, `${(fs.statSync(posZipPath).size / 1024 / 1024).toFixed(1)} MB`);
+  ],
+});

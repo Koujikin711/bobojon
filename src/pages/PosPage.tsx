@@ -9,7 +9,7 @@ import { listPartners } from "../core/debts";
 import { NumberField } from "../components/NumberField";
 import { formatNumInput, numOr } from "../core/numInput";
 import { pushCustomerDisplay } from "./CustomerDisplayPage";
-import { becomeShopServer } from "../core/sync";
+import { becomeShopServer, canBecomeServer, isMonoblockApp } from "../core/sync";
 
 const PAY_LABEL: Record<string, string> = {
   cash: "Наличные",
@@ -36,17 +36,17 @@ export function PosPage() {
   const [busy, setBusy] = useState(false);
   const [lastNumber, setLastNumber] = useState<number | null>(null);
   const [shopName, setShopName] = useState("Бобочон");
-  const [isMonoblock, setIsMonoblock] = useState(false);
   const [serverLanUrl, setServerLanUrl] = useState("");
   const [serverBusy, setServerBusy] = useState(false);
+  const monoblock = isMonoblockApp();
+  const showMakeServer = canBecomeServer(user?.role);
 
   useEffect(() => {
-    setIsMonoblock(typeof window !== "undefined" && (!!window.electronAPI?.isElectron || !!window.bobojonPos));
     db.settings.get("main").then((s) => {
       if (s?.shopName) setShopName(s.shopName);
     });
     window.electronAPI?.getServerMode?.().then((m) => {
-      if (m?.isShopServer && m?.lanUrl) setServerLanUrl(m.lanUrl);
+      if (m?.isShopServer) setServerLanUrl(m.tunnelUrl || m.lanUrl || "активен");
     }).catch(() => undefined);
     const sub = liveQuery(() => db.products.filter((p) => p.active).toArray()).subscribe(setProducts);
     listPartners("customer").then(setCustomers);
@@ -150,12 +150,12 @@ export function PosPage() {
 
   async function onMakeServer() {
     setServerBusy(true);
-    setMsg("Переключение моноблока в режим сервера и сохранение всех данных…");
+    setMsg("Настройка фонового сервера на ноутбуке владельца и перенос данных с Amvera…");
     try {
       const res = await becomeShopServer(shopName);
       setMsg(res.message);
-      if (res.ok && res.lanUrl) {
-        setServerLanUrl(res.lanUrl);
+      if (res.ok) {
+        setServerLanUrl(res.tunnelUrl || res.lanUrl || "активен");
       }
     } finally {
       setServerBusy(false);
@@ -210,7 +210,8 @@ export function PosPage() {
       <div className="page-head">
         <h1>Касса</h1>
         <div className="row" style={{ flexWrap: "wrap" }}>
-          {isMonoblock ? (
+          {/* На Моноблоке POS: кнопки второго экрана и смены мониторов F8 (без кнопки «Сделать сервером») */}
+          {monoblock && (
             <>
               <button
                 className="btn secondary"
@@ -239,21 +240,22 @@ export function PosPage() {
               >
                 Поменять экраны (F8)
               </button>
-              <button
-                className="btn"
-                type="button"
-                disabled={serverBusy}
-                onClick={onMakeServer}
-                title="Сделать этот моноблок сервером магазина"
-              >
-                {serverLanUrl ? `Сервер активен (${serverLanUrl.replace(/^https?:\/\//, "")})` : "Сделать сервером"}
-              </button>
             </>
-          ) : (
-            <a className="btn secondary" href="#/customer" target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
-              Экран покупателя
-            </a>
           )}
+
+          {/* ТОЛЬКО на ноутбуке владельца Windows под паролем директора: кнопка «Сделать сервером» */}
+          {showMakeServer && (
+            <button
+              className="btn"
+              type="button"
+              disabled={serverBusy}
+              onClick={onMakeServer}
+              title="Сделать этот ноутбук владельца фоновым сервером магазина"
+            >
+              {serverLanUrl ? `Сервер активен (${serverLanUrl.replace(/^https?:\/\//, "")})` : "Сделать сервером"}
+            </button>
+          )}
+
           <select className="select" style={{ width: 160 }} value={mode} onChange={(e) => setMode(e.target.value as PriceMode)}>
             <option value="retail">Розница</option>
             <option value="wholesale">Опт</option>

@@ -1,5 +1,5 @@
 /**
- * Amvera: SPA (dist) + sync snapshot API + server-redirect + /downloads from /data/downloads.
+ * Amvera: SPA (dist) + sync snapshot API + tunnel registry (как в «Шины») + server-redirect + /downloads.
  * Env: PORT, BOBOJON_DATA_DIR (default /data)
  */
 import http from "node:http";
@@ -9,6 +9,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { getRegisteredTunnel, registerTunnelUrl } from "./tunnelPublish.mjs";
 
 const gzip = promisify(zlib.gzip);
 
@@ -17,6 +18,8 @@ const ROOT = path.join(__dirname, "..");
 const DIST = path.join(ROOT, "dist");
 const PORT = Number(process.env.PORT) || 80;
 const DATA_DIR = process.env.BOBOJON_DATA_DIR || "/data";
+process.env.BOBOJON_DATA_DIR = DATA_DIR;
+
 const SNAPSHOT = path.join(DATA_DIR, "snapshot.json");
 const REDIRECT_FILE = path.join(DATA_DIR, "server-redirect.json");
 const DATA_DOWNLOADS = path.join(DATA_DIR, "downloads");
@@ -33,6 +36,7 @@ const MIME = {
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
   ".cmd": "application/octet-stream",
+  ".apk": "application/vnd.android.package-archive",
   ".zip": "application/zip",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".xls": "application/vnd.ms-excel",
@@ -120,6 +124,7 @@ function mergeSettings(a = [], b = []) {
       lastReceiptNumber: Math.max(acc.lastReceiptNumber || 0, s.lastReceiptNumber || 0),
       revisedAt: Math.max(acc.revisedAt || 0, s.revisedAt || 0),
       lanServerUrl: newerSwitch ? s.lanServerUrl || acc.lanServerUrl : acc.lanServerUrl || s.lanServerUrl,
+      tunnelUrl: newerSwitch ? s.tunnelUrl || acc.tunnelUrl : acc.tunnelUrl || s.tunnelUrl,
       lanAddresses: newerSwitch ? s.lanAddresses || acc.lanAddresses : acc.lanAddresses || s.lanAddresses,
       serverSwitchedAt: Math.max(acc.serverSwitchedAt || 0, s.serverSwitchedAt || 0),
     };
@@ -165,11 +170,25 @@ async function writeSnap(data) {
 }
 
 async function readRedirect() {
+  let redir = null;
   try {
-    return JSON.parse(await fs.readFile(REDIRECT_FILE, "utf8"));
+    redir = JSON.parse(await fs.readFile(REDIRECT_FILE, "utf8"));
   } catch {
-    return null;
+    redir = null;
   }
+  const reg = getRegisteredTunnel();
+  if (reg?.url || reg?.lanUrl) {
+    return {
+      ...(redir || {}),
+      tunnelUrl: reg.url || redir?.tunnelUrl || null,
+      lanUrl: reg.lanUrl || redir?.lanUrl || null,
+      wanUrl: reg.wanUrl || redir?.wanUrl || null,
+      lanServerUrl: reg.url || redir?.tunnelUrl || redir?.lanServerUrl || reg.lanUrl || null,
+      shopName: reg.shopName || redir?.shopName || "Бобочон",
+      switchedAt: redir?.switchedAt || Date.parse(reg.updatedAt || "") || Date.now(),
+    };
+  }
+  return redir;
 }
 
 async function writeRedirect(data) {
@@ -185,7 +204,7 @@ function wantsGzip(req) {
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+  "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
   "Access-Control-Allow-Private-Network": "true",
 };
@@ -207,12 +226,20 @@ async function sendBody(req, res, code, headers, data) {
 
 function sendJson(req, res, code, body) {
   const json = JSON.stringify(body);
-  return sendBody(req, res, code, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "X-Ext": ".json",
-  }, json);
+  return sendBody(
+    req,
+    res,
+    code,
+    {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Ext": ".json",
+    },
+    json,
+  );
 }
+
+const GITHUB_RELEASE_BASE = "https://github.com/Koujikin711/bobojon/releases/download/v1.1.0";
 
 async function serveStatic(req, reqPath, res) {
   let rel = decodeURIComponent(reqPath.split("?")[0]);
@@ -221,8 +248,13 @@ async function serveStatic(req, reqPath, res) {
     res.end();
     return;
   }
+  if (rel === "/laptop" || rel === "/windows") {
+    res.writeHead(302, { Location: "/#/install?platform=laptop" });
+    res.end();
+    return;
+  }
   if (rel === "/monoblock" || rel === "/terminal/download") {
-    res.writeHead(302, { Location: "/#/install?platform=windows" });
+    res.writeHead(302, { Location: "/#/install?platform=monoblock" });
     res.end();
     return;
   }
@@ -238,10 +270,9 @@ async function serveStatic(req, reqPath, res) {
   }
   if (rel === "/" || rel === "") rel = "/index.html";
 
-  // Check /data/downloads first for large monoblock zip files
   if (rel.startsWith("/downloads/")) {
     const rawName = path.basename(rel);
-    const fname = rawName === "Bobojon-Windows.zip" ? "Bobojon-POS-Terminal-win64.zip" : rawName;
+    const fname = rawName === "Bobojon-Windows.zip" ? "Bobojon-Windows-Laptop-win64.zip" : rawName;
     for (const candidate of [
       path.join(DATA_DOWNLOADS, fname),
       path.join(DIST, "downloads", fname),
@@ -265,10 +296,14 @@ async function serveStatic(req, reqPath, res) {
         /* try next */
       }
     }
-    if (fname === "Bobojon-POS-Terminal-win64.zip") {
+    if (
+      fname === "Bobojon-POS-Terminal-win64.zip" ||
+      fname === "Bobojon-Windows-Laptop-win64.zip" ||
+      fname === "Bobojon.apk"
+    ) {
       res.writeHead(302, {
         ...CORS_HEADERS,
-        Location: "https://github.com/Koujikin711/bobojon/releases/download/v1.0.0/Bobojon-POS-Terminal-win64.zip",
+        Location: `${GITHUB_RELEASE_BASE}/${fname}`,
       });
       res.end();
       return;
@@ -284,19 +319,31 @@ async function serveStatic(req, reqPath, res) {
   try {
     const data = await fs.readFile(filePath);
     const ext = path.extname(filePath).toLowerCase();
-    await sendBody(req, res, 200, {
-      "Content-Type": MIME[ext] || "application/octet-stream",
-      "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400",
-      "X-Ext": ext,
-    }, data);
+    await sendBody(
+      req,
+      res,
+      200,
+      {
+        "Content-Type": MIME[ext] || "application/octet-stream",
+        "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400",
+        "X-Ext": ext,
+      },
+      data,
+    );
   } catch {
     try {
       const html = await fs.readFile(path.join(DIST, "index.html"));
-      await sendBody(req, res, 200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "X-Ext": ".html",
-      }, html);
+      await sendBody(
+        req,
+        res,
+        200,
+        {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-cache",
+          "X-Ext": ".html",
+        },
+        html,
+      );
     } catch {
       res.writeHead(404);
       res.end("Not found — run build first");
@@ -314,7 +361,52 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/health") {
     const serverRedirect = await readRedirect();
-    await sendJson(req, res, 200, { ok: true, app: "bobojon", port: PORT, gzip: true, v: 5, serverRedirect });
+    await sendJson(req, res, 200, { ok: true, app: "bobojon", port: PORT, gzip: true, v: 6, serverRedirect });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/system/tunnel-register") {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    let body = {};
+    try {
+      body = JSON.parse(raw || "{}");
+    } catch {
+      /* ignore */
+    }
+    const out = await registerTunnelUrl(body);
+    await sendJson(req, res, out.status, out.body);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/system/tunnel") {
+    const reg = getRegisteredTunnel();
+    const redir = await readRedirect();
+    await sendJson(req, res, 200, {
+      ok: true,
+      app: "bobojon",
+      tunnelUrl: reg?.url || redir?.tunnelUrl || null,
+      lanUrl: reg?.lanUrl || redir?.lanUrl || redir?.lanServerUrl || null,
+      wanUrl: reg?.wanUrl || redir?.wanUrl || null,
+      registeredUrl: reg?.url || null,
+      registeredAgeSec: reg?.ageSec ?? null,
+    });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/go") {
+    const reg = getRegisteredTunnel();
+    const redir = await readRedirect();
+    const target = reg?.url || redir?.tunnelUrl || redir?.lanServerUrl;
+    if (target) {
+      res.writeHead(302, { Location: target, "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(
+      '<!doctype html><meta charset="utf-8"><title>Бобочон</title><body style="font-family:sans-serif;padding:24px"><h2>Сервер на ноутбуке владельца ещё не запущен</h2><p>Войдите под паролем владельца (director) на ноутбуке Windows и нажмите «Сделать сервером».</p></body>',
+    );
     return;
   }
 
@@ -344,13 +436,18 @@ const server = http.createServer(async (req, res) => {
     for await (const chunk of req) raw += chunk;
     try {
       const body = JSON.parse(raw || "{}");
+      const prev = (await readRedirect()) || {};
       const saved = await writeRedirect({
-        lanServerUrl: String(body.lanServerUrl || "").trim().replace(/\/$/, ""),
-        lanAddresses: Array.isArray(body.lanAddresses) ? body.lanAddresses : [],
-        shopName: body.shopName || "Бобочон",
+        ...prev,
+        lanServerUrl: String(body.lanServerUrl || body.tunnelUrl || body.lanUrl || prev.lanServerUrl || "").trim().replace(/\/$/, ""),
+        tunnelUrl: String(body.tunnelUrl || prev.tunnelUrl || "").trim().replace(/\/$/, "") || null,
+        lanUrl: String(body.lanUrl || prev.lanUrl || "").trim().replace(/\/$/, "") || null,
+        wanUrl: String(body.wanUrl || prev.wanUrl || "").trim().replace(/\/$/, "") || null,
+        lanAddresses: Array.isArray(body.lanAddresses) ? body.lanAddresses : prev.lanAddresses || [],
+        shopName: body.shopName || prev.shopName || "Бобочон",
         switchedAt: Number(body.switchedAt) || Date.now(),
       });
-      await sendJson(req, res, 200, { ok: true, serverRedirect: saved });
+      await sendJson(req, res, 200, { ok: true, redirect: saved, serverRedirect: saved });
     } catch (e) {
       await sendJson(req, res, 400, { ok: false, error: String(e) });
     }
@@ -391,5 +488,5 @@ const server = http.createServer(async (req, res) => {
 
 await ensure();
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`bobojon amvera on :${PORT}, data ${DATA_DIR}, gzip-v5`);
+  console.log(`bobojon amvera on :${PORT}, data ${DATA_DIR}, gzip-v6`);
 });

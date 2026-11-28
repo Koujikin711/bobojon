@@ -156,8 +156,10 @@ export interface AppSettings {
   lastSaleNumber: number;
   lastReceiptNumber: number;
   revisedAt: number;
-  /** Если моноблок стал сервером — его LAN URL (например http://192.168.1.50:3851) */
+  /** Если ноутбук владельца стал сервером — его интернет-туннель (*.trycloudflare.com) и LAN URL */
   isShopServer?: boolean;
+  tunnelUrl?: string;
+  wanUrl?: string;
   lanServerUrl?: string;
   lanAddresses?: string[];
   serverSwitchedAt?: number;

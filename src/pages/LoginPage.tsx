@@ -64,18 +64,18 @@ export function LoginPage() {
 
   return (
     <div className="login-wrap" style={{ padding: 16 }}>
-      <form className="login-card stack" onSubmit={onSubmit} style={{ width: showKeyboard ? "min(620px, 96vw)" : "min(440px, 95vw)" }}>
+      <form className="login-card stack" onSubmit={onSubmit} style={{ width: showKeyboard ? "min(620px, 96vw)" : "min(460px, 95vw)" }}>
         <div>
           <div className="brand" style={{ fontSize: 32, fontWeight: 800, color: "var(--cyan)" }}>
-            Бобочон POS
+            Бобочон
           </div>
           <p className="muted" style={{ margin: "6px 0 0" }}>
-            Касса моноблока · склад · бухгалтерия · аналитика
+            Касса · склад · бухгалтерия · аналитика
           </p>
         </div>
 
         <div className="stack" style={{ gap: 6 }}>
-          <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Быстрый выбор роли (для сенсорного моноблока):</span>
+          <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Быстрый выбор роли:</span>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
             {QUICK_ACCOUNTS.map((acc) => (
               <button
@@ -129,7 +129,7 @@ export function LoginPage() {
             onClick={() => setShowKeyboard((v) => !v)}
             title="Экранная клавиатура для сенсорного моноблока"
           >
-            ⌨ Клавиатура моноблока
+            ⌨ Клавиатура
           </button>
         </div>
 
@@ -195,22 +195,29 @@ export function LoginPage() {
           }}
         >
           <div className="muted" style={{ fontSize: 12, textAlign: "center" }}>
-            Ссылки для быстрой установки:
+            Ссылки для установки программ:
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
             <Link
-              to="/install?platform=windows"
+              to="/install?platform=laptop"
               className="btn secondary"
-              style={{ textAlign: "center", textDecoration: "none", fontSize: 13, padding: "10px 8px" }}
+              style={{ textAlign: "center", textDecoration: "none", fontSize: 12, padding: "9px 6px" }}
             >
-              🖥 Программа для моноблока (Windows)
+              💻 Ноутбук (Windows)
+            </Link>
+            <Link
+              to="/install?platform=monoblock"
+              className="btn secondary"
+              style={{ textAlign: "center", textDecoration: "none", fontSize: 12, padding: "9px 6px" }}
+            >
+              🖥 Моноблок POS
             </Link>
             <Link
               to="/install?platform=android"
               className="btn secondary"
-              style={{ textAlign: "center", textDecoration: "none", fontSize: 13, padding: "10px 8px" }}
+              style={{ textAlign: "center", textDecoration: "none", fontSize: 12, padding: "9px 6px" }}
             >
-              📱 Установить на Android
+              📱 Android
             </Link>
           </div>
         </div>

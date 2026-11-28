@@ -1,7 +1,41 @@
 const { contextBridge, ipcRenderer } = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
+
+function detectSyncAppMode() {
+  if (process.argv.includes("--monoblock") || process.env.BOBOJON_APP_MODE === "monoblock") {
+    return "monoblock";
+  }
+  if (process.argv.includes("--laptop") || process.env.BOBOJON_APP_MODE === "laptop") {
+    return "laptop";
+  }
+  const candidates = [
+    path.join(process.resourcesPath || "", "app-mode.json"),
+    path.join(__dirname, "app-mode.json"),
+  ];
+  for (const file of candidates) {
+    try {
+      if (fs.existsSync(file)) {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (parsed.appMode === "monoblock" || parsed.appMode === "laptop") {
+          return parsed.appMode;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return "laptop";
+}
+
+const appMode = detectSyncAppMode();
 
 const bridge = {
   isElectron: true,
+  appMode,
+  isMonoblock: appMode === "monoblock",
+  isLaptop: appMode === "laptop",
+  getAppMode: () => ipcRenderer.invoke("get-app-mode"),
   getDataPath: () => ipcRenderer.invoke("get-data-path"),
   getSyncServerUrl: () => ipcRenderer.invoke("get-sync-server-url"),
   getLanSyncUrl: () => ipcRenderer.invoke("get-lan-sync-url"),

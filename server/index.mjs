@@ -1,19 +1,29 @@
 /**
- * LAN sync + SPA для Windows-моноблока магазина.
- * Env: BOBOJON_SYNC_PORT (3851), BOBOJON_DATA_DIR, BOBOJON_DIST, BOBOJON_LAN_URL
+ * Фоновый сервер магазина «Бобочон» на ноутбуке владельца (по образцу проекта «Шины»).
+ * Работает на порту 3851 (даже когда окно программы закрыто), поднимает Cloudflare Quick Tunnel
+ * (https://*.trycloudflare.com), пробрасывает порт по UPnP/Firewall и публикует свежий адрес
+ * в ntfy.sh / ntfy.envs.net и в реестр на Amvera, чтобы Моноблок и Android-телефоны
+ * подключались через интернет из любого места автоматически.
  */
 import http from "node:http";
 import fs from "node:fs/promises";
+import fssync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { getTunnelState, restartTunnelNow, startCloudflareTunnel } from "./cloudflareTunnel.mjs";
+import { publishTunnelUrl } from "./tunnelPublish.mjs";
+import { buildNetworkStatus, startAutoPortMap } from "./upnpPortMap.mjs";
 
 const gzip = promisify(zlib.gzip);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.BOBOJON_SYNC_PORT) || 3851;
 const DATA_DIR = process.env.BOBOJON_DATA_DIR || path.join(__dirname, "data");
+process.env.BOBOJON_DATA_DIR = DATA_DIR;
+process.env.BOBOJON_SYNC_PORT = String(PORT);
+
 const SNAPSHOT = path.join(DATA_DIR, "snapshot.json");
 const MODE_FILE = path.join(DATA_DIR, "server-mode.json");
 const DIST = process.env.BOBOJON_DIST || path.join(__dirname, "..", "dist");
@@ -30,6 +40,7 @@ const MIME = {
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
   ".cmd": "application/octet-stream",
+  ".apk": "application/vnd.android.package-archive",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".zip": "application/zip",
 };
@@ -37,7 +48,7 @@ const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg", ".txt", "
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+  "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
   "Access-Control-Allow-Private-Network": "true",
 };
@@ -122,6 +133,7 @@ function mergeSettings(a = [], b = []) {
       lastReceiptNumber: Math.max(acc.lastReceiptNumber || 0, s.lastReceiptNumber || 0),
       revisedAt: Math.max(acc.revisedAt || 0, s.revisedAt || 0),
       lanServerUrl: newerSwitch ? s.lanServerUrl || acc.lanServerUrl : acc.lanServerUrl || s.lanServerUrl,
+      tunnelUrl: newerSwitch ? s.tunnelUrl || acc.tunnelUrl : acc.tunnelUrl || s.tunnelUrl,
       lanAddresses: newerSwitch ? s.lanAddresses || acc.lanAddresses : acc.lanAddresses || s.lanAddresses,
       serverSwitchedAt: Math.max(acc.serverSwitchedAt || 0, s.serverSwitchedAt || 0),
     };
@@ -221,11 +233,17 @@ async function sendBody(req, res, code, headers, data) {
 }
 
 function sendJson(req, res, code, body) {
-  return sendBody(req, res, code, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "X-Ext": ".json",
-  }, JSON.stringify(body));
+  return sendBody(
+    req,
+    res,
+    code,
+    {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Ext": ".json",
+    },
+    JSON.stringify(body),
+  );
 }
 
 async function serveStatic(req, reqPath, res) {
@@ -235,8 +253,13 @@ async function serveStatic(req, reqPath, res) {
     res.end();
     return;
   }
+  if (rel === "/laptop" || rel === "/windows") {
+    res.writeHead(302, { Location: "/#/install?platform=laptop" });
+    res.end();
+    return;
+  }
   if (rel === "/monoblock" || rel === "/terminal/download") {
-    res.writeHead(302, { Location: "/#/install?platform=windows" });
+    res.writeHead(302, { Location: "/#/install?platform=monoblock" });
     res.end();
     return;
   }
@@ -251,6 +274,34 @@ async function serveStatic(req, reqPath, res) {
     return;
   }
   if (rel === "/" || rel === "") rel = "/index.html";
+  if (rel.startsWith("/downloads/")) {
+    const fname = path.basename(rel);
+    const localCandidate = path.join(DIST, "downloads", fname);
+    try {
+      const st = await fs.stat(localCandidate);
+      if (st.isFile()) {
+        const ext = path.extname(fname).toLowerCase();
+        const data = await fs.readFile(localCandidate);
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          "Content-Type": MIME[ext] || "application/octet-stream",
+          "Content-Length": String(st.size),
+          "Content-Disposition": `attachment; filename="${fname}"`,
+          "Cache-Control": "no-cache",
+        });
+        res.end(data);
+        return;
+      }
+    } catch {
+      /* redirect to Amvera/GitHub release download */
+    }
+    res.writeHead(302, {
+      ...CORS_HEADERS,
+      Location: `https://bobojon-koujikin.mia0.amvera.tech/downloads/${encodeURIComponent(fname)}`,
+    });
+    res.end();
+    return;
+  }
   const filePath = path.normalize(path.join(DIST, rel));
   if (!filePath.startsWith(DIST)) {
     res.writeHead(403);
@@ -260,24 +311,68 @@ async function serveStatic(req, reqPath, res) {
   try {
     const data = await fs.readFile(filePath);
     const ext = path.extname(filePath).toLowerCase();
-    await sendBody(req, res, 200, {
-      "Content-Type": MIME[ext] || "application/octet-stream",
-      "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400",
-      "X-Ext": ext,
-    }, data);
+    await sendBody(
+      req,
+      res,
+      200,
+      {
+        "Content-Type": MIME[ext] || "application/octet-stream",
+        "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400",
+        "X-Ext": ext,
+      },
+      data,
+    );
   } catch {
     try {
       const html = await fs.readFile(path.join(DIST, "index.html"));
-      await sendBody(req, res, 200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-cache",
-        "X-Ext": ".html",
-      }, html);
+      await sendBody(
+        req,
+        res,
+        200,
+        {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-cache",
+          "X-Ext": ".html",
+        },
+        html,
+      );
     } catch {
       res.writeHead(404);
       res.end("Not found — UI not built");
     }
   }
+}
+
+function activateServerNetworking(shopName = "Бобочон") {
+  const lanUrl = preferredLanUrl();
+  startAutoPortMap({ port: PORT }).catch(() => {});
+  startCloudflareTunnel({
+    port: PORT,
+    onUrl: async (tunnelUrl) => {
+      const netSt = buildNetworkStatus(PORT);
+      await writeMode({
+        isShopServer: true,
+        lanUrl,
+        tunnelUrl,
+        wanUrl: netSt.wanUrl || null,
+        shopName,
+      });
+      await publishTunnelUrl(tunnelUrl, {
+        lanUrl,
+        wanUrl: netSt.wanUrl || null,
+        lanAddresses: lanAddresses(),
+        shopName,
+        forceNtfy: true,
+      });
+    },
+  }).catch(() => {});
+  // Сразу публикуем также LAN-адрес, пока туннель ещё поднимается
+  publishTunnelUrl(getTunnelState().tunnelUrl, {
+    lanUrl,
+    lanAddresses: lanAddresses(),
+    shopName,
+    forceNtfy: true,
+  }).catch(() => {});
 }
 
 const server = http.createServer(async (req, res) => {
@@ -289,9 +384,15 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
   const mode = await readMode();
   const lanUrl = preferredLanUrl();
+  const tunnel = getTunnelState();
+  const netSt = buildNetworkStatus(PORT);
+  const activeTunnelUrl = tunnel.tunnelUrl || mode.tunnelUrl || null;
   const serverRedirect = mode.isShopServer
     ? {
-        lanServerUrl: lanUrl,
+        lanServerUrl: activeTunnelUrl || netSt.wanUrl || lanUrl,
+        tunnelUrl: activeTunnelUrl,
+        lanUrl,
+        wanUrl: netSt.wanUrl || null,
         lanAddresses: lanAddresses(),
         shopName: mode.shopName || "Бобочон",
         switchedAt: mode.updatedAt || Date.now(),
@@ -304,6 +405,8 @@ const server = http.createServer(async (req, res) => {
       app: "bobojon",
       port: PORT,
       lanUrl,
+      tunnelUrl: activeTunnelUrl,
+      wanUrl: netSt.wanUrl || null,
       lanAddresses: lanAddresses(),
       isShopServer: !!mode.isShopServer,
       serverRedirect,
@@ -311,14 +414,44 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "GET" && (url.pathname === "/discovery" || url.pathname === "/server-redirect")) {
+  if (req.method === "GET" && url.pathname === "/api/system/network-status") {
+    if (url.searchParams.get("refresh") === "1") {
+      startAutoPortMap({ port: PORT, force: true }).catch(() => {});
+    }
+    if (mode.isShopServer && ["idle", "external", "stopped", "failed"].includes(netSt.tunnelStatus)) {
+      startCloudflareTunnel({ port: PORT }).catch(() => {});
+    }
     await sendJson(req, res, 200, {
       ok: true,
-      syncUrl: lanUrl,
+      app: "bobojon",
+      isShopServer: !!mode.isShopServer,
+      lanAddresses: lanAddresses(),
+      ...buildNetworkStatus(PORT),
       lanUrl,
+      tunnelUrl: activeTunnelUrl,
+    });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/system/tunnel-restart") {
+    restartTunnelNow("manual-ui");
+    startCloudflareTunnel({ port: PORT }).catch(() => {});
+    await sendJson(req, res, 200, { ok: true, ...buildNetworkStatus(PORT) });
+    return;
+  }
+
+  if (req.method === "GET" && (url.pathname === "/api/system/tunnel" || url.pathname === "/discovery" || url.pathname === "/server-redirect")) {
+    await sendJson(req, res, 200, {
+      ok: true,
+      app: "bobojon",
+      syncUrl: activeTunnelUrl || lanUrl,
+      tunnelUrl: activeTunnelUrl,
+      lanUrl,
+      wanUrl: netSt.wanUrl || null,
       lanAddresses: lanAddresses(),
       isShopServer: !!mode.isShopServer,
       shopName: mode.shopName || "Бобочон",
+      redirect: serverRedirect,
       serverRedirect,
     });
     return;
@@ -333,12 +466,29 @@ const server = http.createServer(async (req, res) => {
     } catch {
       /* empty */
     }
+    const shopName = body.shopName || mode.shopName || "Бобочон";
     const next = await writeMode({
       isShopServer: true,
       lanUrl,
-      shopName: body.shopName || mode.shopName || "Бобочон",
+      shopName,
     });
-    await sendJson(req, res, 200, { ok: true, ...next, lanUrl, lanAddresses: lanAddresses() });
+    activateServerNetworking(shopName);
+    // Ждём до 8 секунд, если cloudflared уже успел выдать публичный https://*.trycloudflare.com
+    for (let i = 0; i < 16; i++) {
+      if (getTunnelState().tunnelUrl) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const curTunnel = getTunnelState().tunnelUrl || next.tunnelUrl || null;
+    const curNet = buildNetworkStatus(PORT);
+    await sendJson(req, res, 200, {
+      ok: true,
+      ...next,
+      lanUrl,
+      tunnelUrl: curTunnel,
+      wanUrl: curNet.wanUrl || null,
+      lanAddresses: lanAddresses(),
+      networkStatus: curNet,
+    });
     return;
   }
 
@@ -373,6 +523,13 @@ const server = http.createServer(async (req, res) => {
 });
 
 await ensure();
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`bobojon sync+ui :${PORT} dist=${DIST} lan=${preferredLanUrl()}`);
+server.listen(PORT, "0.0.0.0", async () => {
+  const mode = await readMode();
+  console.log(`bobojon server :${PORT} dist=${DIST} lan=${preferredLanUrl()} isShopServer=${!!mode.isShopServer}`);
+  if (mode.isShopServer || process.env.BOBOJON_FORCE_SERVER === "1") {
+    if (!mode.isShopServer) {
+      await writeMode({ isShopServer: true, lanUrl: preferredLanUrl(), shopName: "Бобочон" });
+    }
+    activateServerNetworking(mode.shopName || "Бобочон");
+  }
 });
