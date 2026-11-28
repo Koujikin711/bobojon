@@ -1,5 +1,4 @@
 node_modules
-dist
 release
 .DS_Store
 *.log
@@ -14,6 +13,8 @@ data/*.json
 .amvera-askpass.sh
 public/downloads/*.zip
 public/downloads/*.idsig
+dist/downloads/*.zip
+dist/downloads/*.idsig
 release/
 android-app/build/
 android-app/debug.keystore
