@@ -14,6 +14,8 @@
     "desktop:dev": "concurrently -k \"vite\" \"wait-on http-get://127.0.0.1:5175 -t 120000 && cross-env ELECTRON_DEV=1 electron .\"",
     "desktop": "npm run build:desktop && cross-env ELECTRON_DEV=0 electron .",
     "desktop:installer": "npm run build:desktop && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --linux AppImage",
+    "desktop:win": "npm run build:desktop && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win dir && npm run pack:windows-zip",
+    "pack:windows-zip": "node scripts/pack-windows-zip.mjs",
     "sync:server": "node server/index.mjs",
     "start": "node server/amvera.mjs",
     "lint": "eslint ."
@@ -56,6 +58,7 @@
     },
     "files": [
       "dist/**/*",
+      "!dist/downloads/*.zip",
       "electron/**/*",
       "server/**/*",
       "package.json"
@@ -64,6 +67,14 @@
       {
         "from": "server",
         "to": "server"
+      },
+      {
+        "from": "dist",
+        "to": "dist",
+        "filter": [
+          "**/*",
+          "!downloads/*.zip"
+        ]
       }
     ],
     "linux": {
@@ -71,6 +82,19 @@
         "AppImage"
       ],
       "category": "Office"
+    },
+    "win": {
+      "executableName": "Bobojon",
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false,
+      "artifactName": "Bobojon-${os}-${arch}.${ext}"
     }
   }
 }

@@ -6,6 +6,8 @@ import { useAuth } from "../context/AuthContext";
 import { addDebtTx, listPartners, upsertPartner } from "../core/debts";
 import { formatMoney } from "../core/money";
 import { downloadBlob, exportDebtsXlsx } from "../core/exportExcel";
+import { NumberField } from "../components/NumberField";
+import { numOr } from "../core/numInput";
 
 export function DebtsPage() {
   const { user, allow } = useAuth();
@@ -14,7 +16,7 @@ export function DebtsPage() {
   const [name, setName] = useState("");
   const [type, setType] = useState<Partner["type"]>("customer");
   const [partnerId, setPartnerId] = useState("");
-  const [amount, setAmount] = useState(0);
+  const [amount, setAmount] = useState("");
   const [kind, setKind] = useState<"payment_in" | "payment_out">("payment_in");
   const [msg, setMsg] = useState("");
 
@@ -43,15 +45,20 @@ export function DebtsPage() {
     const p = partners.find((x) => x.id === partnerId);
     if (!p) return;
     try {
+      const n = numOr(amount, 0);
+      if (n <= 0) {
+        setMsg("Укажите сумму");
+        return;
+      }
       await addDebtTx({
         partnerId: p.id,
         partnerName: p.name,
         kind,
-        amount,
+        amount: n,
         user,
         note: kind === "payment_in" ? "Оплата от клиента" : "Оплата поставщику",
       });
-      setAmount(0);
+      setAmount("");
       setMsg("Проведено");
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -91,8 +98,8 @@ export function DebtsPage() {
           <option value="payment_in">Оплата от клиента</option>
           <option value="payment_out">Оплата поставщику</option>
         </select>
-        <input className="input" style={{ width: 120 }} type="number" value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
-        <button className="btn" type="button" disabled={!partnerId || !amount} onClick={pay}>Провести</button>
+        <NumberField style={{ width: 120 }} placeholder="Сумма" value={amount} onChange={setAmount} />
+        <button className="btn" type="button" disabled={!partnerId || !numOr(amount, 0)} onClick={pay}>Провести</button>
         {msg && <span className="muted">{msg}</span>}
       </div>
 

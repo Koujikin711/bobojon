@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { AppLayout } from "./components/AppLayout";
@@ -14,22 +15,41 @@ import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { ImportPage } from "./pages/ImportPage";
 import { UsersPage } from "./pages/UsersPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { InstallPage } from "./pages/InstallPage";
+import { CustomerDisplayPage } from "./pages/CustomerDisplayPage";
+import { startAutoSync } from "./core/sync";
 import type { Permission } from "./core/permissions";
 
 function Guard({ perm, children }: { perm?: Permission; children: React.ReactNode }) {
   const { user, allow, loading } = useAuth();
   if (loading) return <div className="login-wrap">Загрузка…</div>;
   if (!user) return <Navigate to="/login" replace />;
-  if (perm && !allow(perm)) return <Navigate to="/" replace />;
+  if (perm && !allow(perm)) return <Navigate to="/pos" replace />;
   return children;
+}
+
+function HomeRedirect() {
+  const { allow } = useAuth();
+  if (allow("analytics")) return <DashboardPage />;
+  return <Navigate to="/pos" replace />;
 }
 
 function AppRoutes() {
   const { user, loading } = useAuth();
+
+  useEffect(() => {
+    const stop = startAutoSync();
+    return () => stop();
+  }, []);
+
   if (loading) return <div className="login-wrap">Загрузка…</div>;
 
   return (
     <Routes>
+      <Route path="/customer" element={<CustomerDisplayPage />} />
+      <Route path="/terminal/customer" element={<CustomerDisplayPage />} />
+      <Route path="/install" element={<InstallPage />} />
+      <Route path="/terminal/download" element={<InstallPage />} />
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route
         path="/"
@@ -39,7 +59,7 @@ function AppRoutes() {
           </Guard>
         }
       >
-        <Route index element={<DashboardPage />} />
+        <Route index element={<HomeRedirect />} />
         <Route path="pos" element={<Guard perm="pos"><PosPage /></Guard>} />
         <Route path="products" element={<Guard perm="products.view"><ProductsPage /></Guard>} />
         <Route path="stock" element={<Guard perm="stock.view"><StockPage /></Guard>} />

@@ -1,4 +1,4 @@
-import { db, uid } from "../db";
+import { db, touchRevisedAt, uid } from "../db";
 import type { DebtTx, Partner, User } from "../types";
 import { money } from "./money";
 
@@ -16,6 +16,7 @@ export async function upsertPartner(input: {
     if (!existing) throw new Error("Контрагент не найден");
     const next = { ...existing, name, phone: input.phone, note: input.note, type: input.type };
     await db.partners.put(next);
+    await touchRevisedAt();
     return next;
   }
   const p: Partner = {
@@ -28,6 +29,7 @@ export async function upsertPartner(input: {
     createdAt: Date.now(),
   };
   await db.partners.add(p);
+  await touchRevisedAt();
   return p;
 }
 
@@ -47,7 +49,7 @@ export async function addDebtTx(input: {
   const amount = money(input.amount);
   if (amount === 0) throw new Error("Сумма 0");
 
-  return db.transaction("rw", db.partners, db.debtTx, async () => {
+  const res = await db.transaction("rw", db.partners, db.debtTx, async () => {
     const partner = await db.partners.get(input.partnerId);
     if (!partner) throw new Error("Контрагент не найден");
 
@@ -80,6 +82,8 @@ export async function addDebtTx(input: {
     await db.debtTx.add(tx);
     return tx;
   });
+  await touchRevisedAt();
+  return res;
 }
 
 export async function listPartners(type?: Partner["type"]): Promise<Partner[]> {

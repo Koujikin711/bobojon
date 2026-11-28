@@ -12,3 +12,5 @@ Magomedova_*
 data/snapshot.json
 data/*.json
 .amvera-askpass.sh
+public/downloads/*.zip
+release/

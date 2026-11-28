@@ -1,4 +1,4 @@
-import { db, uid } from "../db";
+import { db, touchRevisedAt, uid } from "../db";
 import type { Location, Product, StockMove, User } from "../types";
 import { money } from "./money";
 
@@ -63,6 +63,7 @@ export async function transferStock(input: {
       note: input.note,
     });
   });
+  await touchRevisedAt();
 }
 
 export async function writeOff(input: {
@@ -88,6 +89,7 @@ export async function writeOff(input: {
       note: input.note,
     });
   });
+  await touchRevisedAt();
 }
 
 export async function stockValue(): Promise<{

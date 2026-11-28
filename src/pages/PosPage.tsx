@@ -6,6 +6,17 @@ import { useAuth } from "../context/AuthContext";
 import { createSale, buildReceiptHtml, priceForMode, type CartLine } from "../core/sales";
 import { formatMoney, formatQty } from "../core/money";
 import { listPartners } from "../core/debts";
+import { NumberField } from "../components/NumberField";
+import { formatNumInput, numOr } from "../core/numInput";
+import { pushCustomerDisplay } from "./CustomerDisplayPage";
+import { becomeShopServer } from "../core/sync";
+
+const PAY_LABEL: Record<string, string> = {
+  cash: "Наличные",
+  card: "Карта",
+  debt: "В долг",
+  mixed: "Смешанная",
+};
 
 export function PosPage() {
   const { user, allow } = useAuth();
@@ -13,21 +24,40 @@ export function PosPage() {
   const [q, setQ] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [mode, setMode] = useState<PriceMode>("retail");
-  const [discount, setDiscount] = useState(0);
+  const [discount, setDiscount] = useState("");
   const [pay, setPay] = useState<"cash" | "card" | "debt" | "mixed">("cash");
-  const [cashAmount, setCashAmount] = useState(0);
-  const [cardAmount, setCardAmount] = useState(0);
-  const [debtAmount, setDebtAmount] = useState(0);
+  const [cashAmount, setCashAmount] = useState("");
+  const [cardAmount, setCardAmount] = useState("");
+  const [debtAmount, setDebtAmount] = useState("");
+  const [qtyDraft, setQtyDraft] = useState<Record<string, string>>({});
   const [customers, setCustomers] = useState<Partner[]>([]);
   const [partnerId, setPartnerId] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [lastNumber, setLastNumber] = useState<number | null>(null);
+  const [shopName, setShopName] = useState("Бобочон");
+  const [isMonoblock, setIsMonoblock] = useState(false);
+  const [serverLanUrl, setServerLanUrl] = useState("");
+  const [serverBusy, setServerBusy] = useState(false);
 
   useEffect(() => {
+    setIsMonoblock(typeof window !== "undefined" && (!!window.electronAPI?.isElectron || !!window.bobojonPos));
+    db.settings.get("main").then((s) => {
+      if (s?.shopName) setShopName(s.shopName);
+    });
+    window.electronAPI?.getServerMode?.().then((m) => {
+      if (m?.isShopServer && m?.lanUrl) setServerLanUrl(m.lanUrl);
+    }).catch(() => undefined);
     const sub = liveQuery(() => db.products.filter((p) => p.active).toArray()).subscribe(setProducts);
     listPartners("customer").then(setCustomers);
     return () => sub.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (lastNumber == null) return;
+    const t = window.setTimeout(() => setLastNumber(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [lastNumber]);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -42,8 +72,31 @@ export function PosPage() {
       .slice(0, 80);
   }, [products, q]);
 
+  const discountN = numOr(discount, 0);
   const subtotal = cart.reduce((s, i) => s + i.qty * i.price, 0);
-  const total = Math.max(0, Math.round((subtotal - (discount || 0)) * 100) / 100);
+  const total = Math.max(0, Math.round((subtotal - discountN) * 100) / 100);
+
+  useEffect(() => {
+    pushCustomerDisplay({
+      shopName,
+      lines: cart.map((l) => ({
+        name: l.name,
+        qty: l.qty,
+        price: l.price,
+        unit: l.unit,
+      })),
+      subtotal,
+      discount: discountN,
+      total,
+      methodLabel: PAY_LABEL[pay],
+      lastNumber,
+      status: lastNumber != null && cart.length === 0 ? "thanks" : "cart",
+    });
+  }, [cart, subtotal, discountN, total, pay, lastNumber, shopName]);
+
+  function lineKey(l: CartLine) {
+    return `${l.productId}-${l.location}`;
+  }
 
   function addProduct(p: Product) {
     const location = p.qtyShop > 0 ? "shop" : "warehouse";
@@ -52,6 +105,13 @@ export function PosPage() {
       setMsg(`Нет остатка: ${p.name}`);
       return;
     }
+    const key = `${p.id}-${location}`;
+    setQtyDraft((d) => {
+      if (!(key in d)) return d;
+      const next = { ...d };
+      delete next[key];
+      return next;
+    });
     setCart((prev) => {
       const idx = prev.findIndex((x) => x.productId === p.id && x.location === location && x.price === priceForMode(p, mode));
       if (idx >= 0) {
@@ -88,6 +148,20 @@ export function PosPage() {
     );
   }
 
+  async function onMakeServer() {
+    setServerBusy(true);
+    setMsg("Переключение моноблока в режим сервера и сохранение всех данных…");
+    try {
+      const res = await becomeShopServer(shopName);
+      setMsg(res.message);
+      if (res.ok && res.lanUrl) {
+        setServerLanUrl(res.lanUrl);
+      }
+    } finally {
+      setServerBusy(false);
+    }
+  }
+
   async function checkout() {
     if (!user) return;
     setBusy(true);
@@ -96,11 +170,11 @@ export function PosPage() {
       const partner = customers.find((c) => c.id === partnerId);
       const sale = await createSale({
         items: cart,
-        discount: discount || 0,
+        discount: discountN,
         paymentMethod: pay,
-        cashAmount,
-        cardAmount,
-        debtAmount: pay === "debt" ? total : debtAmount,
+        cashAmount: numOr(cashAmount, 0),
+        cardAmount: numOr(cardAmount, 0),
+        debtAmount: pay === "debt" ? total : numOr(debtAmount, 0),
         partnerId: partner?.id,
         partnerName: partner?.name,
         user,
@@ -116,11 +190,13 @@ export function PosPage() {
           w.document.close();
         }
       }
+      setLastNumber(sale.number);
       setCart([]);
-      setDiscount(0);
-      setCashAmount(0);
-      setCardAmount(0);
-      setDebtAmount(0);
+      setDiscount("");
+      setCashAmount("");
+      setCardAmount("");
+      setDebtAmount("");
+      setQtyDraft({});
       setMsg(`Чек №${sale.number} на ${formatMoney(sale.total)}`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -131,14 +207,58 @@ export function PosPage() {
 
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
         <h1 style={{ margin: 0 }}>Касса</h1>
-        <div className="row">
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          {isMonoblock ? (
+            <>
+              <button
+                className="btn secondary"
+                type="button"
+                onClick={() => {
+                  if (window.electronAPI?.openCustomerScreen) {
+                    void window.electronAPI.openCustomerScreen();
+                  } else {
+                    void window.bobojonPos?.openCustomerScreen?.();
+                  }
+                }}
+              >
+                Экран покупателя
+              </button>
+              <button
+                className="btn secondary"
+                type="button"
+                title="Горячая клавиша F8 или F9"
+                onClick={() => {
+                  if (window.electronAPI?.swapScreens) {
+                    void window.electronAPI.swapScreens();
+                  } else {
+                    void window.bobojonPos?.swapScreens?.();
+                  }
+                }}
+              >
+                Поменять экраны (F8)
+              </button>
+              <button
+                className="btn"
+                type="button"
+                disabled={serverBusy}
+                onClick={onMakeServer}
+                title="Сделать этот моноблок сервером магазина"
+              >
+                {serverLanUrl ? `Сервер активен (${serverLanUrl.replace(/^https?:\/\//, "")})` : "Сделать сервером"}
+              </button>
+            </>
+          ) : (
+            <a className="btn secondary" href="#/customer" target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
+              Экран покупателя
+            </a>
+          )}
           <select className="select" style={{ width: 160 }} value={mode} onChange={(e) => setMode(e.target.value as PriceMode)}>
             <option value="retail">Розница</option>
             <option value="wholesale">Опт</option>
           </select>
-          <input className="input" style={{ width: 280 }} placeholder="Поиск товара…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input" style={{ width: 260 }} placeholder="Поиск товара…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       </div>
 
@@ -166,6 +286,7 @@ export function PosPage() {
                   <th>Товар</th>
                   <th>Кол</th>
                   <th>Сумма</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
@@ -178,17 +299,29 @@ export function PosPage() {
                       </div>
                     </td>
                     <td>
-                      <input
-                        className="input"
+                      <NumberField
                         style={{ width: 72 }}
-                        type="number"
-                        min={0.01}
-                        step={1}
-                        value={l.qty}
-                        onChange={(e) => setQty(l.productId, l.location, Number(e.target.value))}
+                        placeholder="Кол"
+                        value={qtyDraft[lineKey(l)] ?? formatNumInput(l.qty)}
+                        onChange={(raw) => {
+                          const key = lineKey(l);
+                          setQtyDraft((d) => ({ ...d, [key]: raw }));
+                          const n = numOr(raw, 0);
+                          if (raw !== "" && n > 0) setQty(l.productId, l.location, n);
+                        }}
                       />
                     </td>
                     <td>{formatMoney(l.qty * l.price)}</td>
+                    <td>
+                      <button
+                        className="btn secondary"
+                        type="button"
+                        onClick={() => setQty(l.productId, l.location, 0)}
+                        style={{ padding: "4px 8px" }}
+                      >
+                        ×
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -196,8 +329,8 @@ export function PosPage() {
           </div>
 
           <label className="stack" style={{ gap: 4 }}>
-            <span className="muted">Скидка</span>
-            <input className="input" type="number" min={0} value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
+            <span className="muted">Скидка (сомони)</span>
+            <NumberField placeholder="Сумма скидки" value={discount} onChange={setDiscount} />
           </label>
 
           <div className="row">
@@ -210,7 +343,7 @@ export function PosPage() {
 
           {(pay === "debt" || pay === "mixed") && (
             <select className="select" value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
-              <option value="">Клиент…</option>
+              <option value="">Выберите клиента…</option>
               {customers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} (долг {formatMoney(c.balance)})
@@ -221,9 +354,18 @@ export function PosPage() {
 
           {pay === "mixed" && (
             <div className="row">
-              <input className="input" type="number" placeholder="Нал" value={cashAmount} onChange={(e) => setCashAmount(Number(e.target.value))} />
-              <input className="input" type="number" placeholder="Карта" value={cardAmount} onChange={(e) => setCardAmount(Number(e.target.value))} />
-              <input className="input" type="number" placeholder="Долг" value={debtAmount} onChange={(e) => setDebtAmount(Number(e.target.value))} />
+              <label className="stack" style={{ flex: 1, gap: 4 }}>
+                <span className="muted" style={{ fontSize: 12 }}>Наличными</span>
+                <NumberField placeholder="Сумма нал" value={cashAmount} onChange={setCashAmount} />
+              </label>
+              <label className="stack" style={{ flex: 1, gap: 4 }}>
+                <span className="muted" style={{ fontSize: 12 }}>Картой</span>
+                <NumberField placeholder="Сумма карта" value={cardAmount} onChange={setCardAmount} />
+              </label>
+              <label className="stack" style={{ flex: 1, gap: 4 }}>
+                <span className="muted" style={{ fontSize: 12 }}>В долг</span>
+                <NumberField placeholder="Сумма долг" value={debtAmount} onChange={setDebtAmount} />
+              </label>
             </div>
           )}
 

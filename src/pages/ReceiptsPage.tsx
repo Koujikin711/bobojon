@@ -6,6 +6,8 @@ import { useAuth } from "../context/AuthContext";
 import { createReceipt } from "../core/receipts";
 import { listPartners, upsertPartner } from "../core/debts";
 import { formatMoney } from "../core/money";
+import { NumberField } from "../components/NumberField";
+import { numOr } from "../core/numInput";
 
 interface Line {
   productId: string;
@@ -21,11 +23,11 @@ export function ReceiptsPage() {
   const [suppliers, setSuppliers] = useState<Partner[]>([]);
   const [lines, setLines] = useState<Line[]>([]);
   const [productId, setProductId] = useState("");
-  const [qty, setQty] = useState(1);
-  const [cost, setCost] = useState(0);
+  const [qty, setQty] = useState("");
+  const [cost, setCost] = useState("");
   const [loc, setLoc] = useState<Location>("warehouse");
   const [supplierId, setSupplierId] = useState("");
-  const [paid, setPaid] = useState(0);
+  const [paid, setPaid] = useState("");
   const [newSupplier, setNewSupplier] = useState("");
   const [msg, setMsg] = useState("");
   const [docs, setDocs] = useState<ReceiptDoc[]>([]);
@@ -43,12 +45,18 @@ export function ReceiptsPage() {
   function addLine() {
     const p = products.find((x) => x.id === productId);
     if (!p) return;
+    const q = numOr(qty, 0);
+    if (q <= 0) {
+      setMsg("Укажите количество");
+      return;
+    }
     setLines((prev) => [
       ...prev,
-      { productId: p.id, name: p.name, qty, costPrice: cost || p.costPrice, location: loc },
+      { productId: p.id, name: p.name, qty: q, costPrice: numOr(cost, p.costPrice), location: loc },
     ]);
     setProductId("");
-    setQty(1);
+    setQty("");
+    setCost("");
   }
 
   const total = lines.reduce((s, l) => s + l.qty * l.costPrice, 0);
@@ -68,11 +76,11 @@ export function ReceiptsPage() {
         items: lines.map((l) => ({ ...l, updateProductCost: true })),
         supplierId: sid || undefined,
         supplierName: sname,
-        paidAmount: paid,
+        paidAmount: numOr(paid, 0),
         user,
       });
       setLines([]);
-      setPaid(0);
+      setPaid("");
       setMsg(`Приход №${doc.number} на ${formatMoney(doc.totalCost)}`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -83,25 +91,37 @@ export function ReceiptsPage() {
     <div className="stack" style={{ gap: 16 }}>
       <h1 style={{ margin: 0 }}>Приход товара</h1>
       <div className="card stack">
-        <div className="row">
-          <select className="select" style={{ flex: 1 }} value={productId} onChange={(e) => {
-            const id = e.target.value;
-            setProductId(id);
-            const p = products.find((x) => x.id === id);
-            if (p) setCost(p.costPrice);
-          }}>
-            <option value="">Товар…</option>
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-          <input className="input" style={{ width: 100 }} type="number" value={qty} onChange={(e) => setQty(Number(e.target.value))} />
-          <input className="input" style={{ width: 120 }} type="number" value={cost} onChange={(e) => setCost(Number(e.target.value))} placeholder="Закуп" />
-          <select className="select" style={{ width: 140 }} value={loc} onChange={(e) => setLoc(e.target.value as Location)}>
-            <option value="warehouse">Склад</option>
-            <option value="shop">Дукон</option>
-          </select>
-          <button className="btn secondary" type="button" onClick={addLine} disabled={!productId}>+</button>
+        <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
+          <label className="stack" style={{ flex: 1, minWidth: 220, gap: 4 }}>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Товар</span>
+            <select className="select" value={productId} onChange={(e) => {
+              const id = e.target.value;
+              setProductId(id);
+              const p = products.find((x) => x.id === id);
+              if (p) setCost(p.costPrice ? String(p.costPrice) : "");
+            }}>
+              <option value="">Выберите товар…</option>
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="stack" style={{ width: 120, gap: 4 }}>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Количество</span>
+            <NumberField placeholder="Кол-во" value={qty} onChange={setQty} />
+          </label>
+          <label className="stack" style={{ width: 150, gap: 4 }}>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Цена закупа (с.)</span>
+            <NumberField placeholder="Закуп за ед." value={cost} onChange={setCost} />
+          </label>
+          <label className="stack" style={{ width: 150, gap: 4 }}>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Куда принять</span>
+            <select className="select" value={loc} onChange={(e) => setLoc(e.target.value as Location)}>
+              <option value="warehouse">Склад</option>
+              <option value="shop">Дукон</option>
+            </select>
+          </label>
+          <button className="btn secondary" type="button" onClick={addLine} disabled={!productId}>+ В список</button>
         </div>
 
         <table className="table">
@@ -123,15 +143,24 @@ export function ReceiptsPage() {
           </tbody>
         </table>
 
-        <div className="row">
-          <select className="select" style={{ width: 240 }} value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-            <option value="">Поставщик…</option>
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-          <input className="input" style={{ width: 200 }} placeholder="Или новый поставщик" value={newSupplier} onChange={(e) => setNewSupplier(e.target.value)} />
-          <input className="input" style={{ width: 140 }} type="number" placeholder="Оплачено" value={paid} onChange={(e) => setPaid(Number(e.target.value))} />
+        <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
+          <label className="stack" style={{ width: 240, gap: 4 }}>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Поставщик</span>
+            <select className="select" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <option value="">Выберите поставщика…</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="stack" style={{ width: 220, gap: 4 }}>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Новый поставщик</span>
+            <input className="input" placeholder="Имя поставщика" value={newSupplier} onChange={(e) => setNewSupplier(e.target.value)} />
+          </label>
+          <label className="stack" style={{ width: 170, gap: 4 }}>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Оплачено сейчас (с.)</span>
+            <NumberField placeholder="Сумма оплаты" value={paid} onChange={setPaid} />
+          </label>
         </div>
         <div className="row">
           <strong>Итого: {formatMoney(total)}</strong>

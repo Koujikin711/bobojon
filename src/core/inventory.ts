@@ -1,4 +1,4 @@
-import { db, uid } from "../db";
+import { db, touchRevisedAt, uid } from "../db";
 import type { InventorySession, Location, User } from "../types";
 import { money } from "./money";
 import { applyStockDelta, logMove, stockOf } from "./stock";
@@ -76,6 +76,7 @@ export async function closeInventory(sessionId: string, user: User, apply = true
     session.closedAt = Date.now();
     await db.inventories.put(session);
   });
+  await touchRevisedAt();
 
   return session;
 }

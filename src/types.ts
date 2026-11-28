@@ -156,6 +156,11 @@ export interface AppSettings {
   lastSaleNumber: number;
   lastReceiptNumber: number;
   revisedAt: number;
+  /** Если моноблок стал сервером — его LAN URL (например http://192.168.1.50:3851) */
+  isShopServer?: boolean;
+  lanServerUrl?: string;
+  lanAddresses?: string[];
+  serverSwitchedAt?: number;
 }
 
 export interface AuditLog {

@@ -1,13 +1,18 @@
+import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import {
   BarChart3,
   Boxes,
   ClipboardList,
+  Download,
   FileUp,
   HandCoins,
   LayoutDashboard,
   LogOut,
+  Monitor,
   PackagePlus,
+  RefreshCw,
+  Server,
   Settings,
   ShoppingCart,
   Users,
@@ -17,6 +22,8 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { ROLE_LABELS } from "../types";
 import type { Permission } from "../core/permissions";
+import { db } from "../db";
+import { becomeShopServer } from "../core/sync";
 
 const NAV: Array<{ to: string; label: string; icon: typeof ShoppingCart; perm: Permission }> = [
   { to: "/", label: "Обзор", icon: LayoutDashboard, perm: "analytics" },
@@ -35,23 +42,95 @@ const NAV: Array<{ to: string; label: string; icon: typeof ShoppingCart; perm: P
 
 export function AppLayout() {
   const { user, logout, allow } = useAuth();
+  const [serverLabel, setServerLabel] = useState("Облако Amvera");
+  const [lanUrl, setLanUrl] = useState("");
+  const [isShopServer, setIsShopServer] = useState(false);
+  const [serverBusy, setServerBusy] = useState(false);
+  const [serverToast, setServerToast] = useState("");
+  const isElectron = !!window.electronAPI?.isElectron;
+
+  useEffect(() => {
+    const refreshStatus = async () => {
+      const s = await db.settings.get("main");
+      if (s?.isShopServer && s?.lanServerUrl) {
+        setIsShopServer(true);
+        setLanUrl(s.lanServerUrl);
+        setServerLabel(`Сервер: ${s.lanServerUrl.replace(/^https?:\/\//, "")}`);
+      } else if (s?.syncUrl && !s.syncUrl.includes("amvera")) {
+        setLanUrl(s.syncUrl);
+        setServerLabel(`ПК-сервер: ${s.syncUrl.replace(/^https?:\/\//, "")}`);
+      } else {
+        setServerLabel("Облако Amvera");
+      }
+      if (window.electronAPI?.getServerMode) {
+        const mode = await window.electronAPI.getServerMode().catch(() => null);
+        if (mode?.isShopServer) {
+          setIsShopServer(true);
+          if (mode.lanUrl) {
+            setLanUrl(mode.lanUrl);
+            setServerLabel(`Сервер: ${mode.lanUrl.replace(/^https?:\/\//, "")}`);
+          }
+        }
+      }
+    };
+    void refreshStatus();
+    window.addEventListener("bobojon-server-switched", refreshStatus);
+    window.addEventListener("bobojon-db-changed", refreshStatus);
+    return () => {
+      window.removeEventListener("bobojon-server-switched", refreshStatus);
+      window.removeEventListener("bobojon-db-changed", refreshStatus);
+    };
+  }, []);
+
   if (!user) return null;
 
   const items = NAV.filter((n) => allow(n.perm));
-  // seller without analytics still needs a home — send to POS via redirect in router
   if (!items.length) {
     items.push(NAV.find((n) => n.to === "/pos")!);
+  }
+
+  async function handleMakeServer() {
+    setServerBusy(true);
+    setServerToast("Перенос данных с Amvera и запуск сервера моноблока…");
+    try {
+      const s = await db.settings.get("main");
+      const res = await becomeShopServer(s?.shopName || "Бобочон");
+      setServerToast(res.message);
+      if (res.ok && res.lanUrl) {
+        setIsShopServer(true);
+        setLanUrl(res.lanUrl);
+        setServerLabel(`Сервер: ${res.lanUrl.replace(/^https?:\/\//, "")}`);
+      }
+    } finally {
+      setServerBusy(false);
+      setTimeout(() => setServerToast(""), 7000);
+    }
   }
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div style={{ padding: "6px 10px 16px" }}>
-          <div className="brand">Бобочон</div>
-          <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
+        <div style={{ padding: "6px 10px 12px" }}>
+          <div className="brand">Бобочон POS</div>
+          <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
             {user.name} · {ROLE_LABELS[user.role]}
           </div>
+          <div
+            style={{
+              marginTop: 8,
+              padding: "5px 8px",
+              borderRadius: 8,
+              background: isShopServer ? "rgba(22, 163, 74, 0.12)" : "rgba(2, 132, 199, 0.1)",
+              color: isShopServer ? "#15803d" : "#0369a1",
+              fontSize: 11,
+              fontWeight: 700,
+              wordBreak: "break-all",
+            }}
+          >
+            ● {serverLabel}
+          </div>
         </div>
+
         {items.map((item) => {
           const Icon = item.icon;
           return (
@@ -61,7 +140,65 @@ export function AppLayout() {
             </NavLink>
           );
         })}
+
+        <NavLink to="/install" className={({ isActive }) => (isActive ? "active" : "")}>
+          <Download size={18} />
+          Моноблок / Android
+        </NavLink>
+
         <div style={{ flex: 1 }} />
+
+        {isElectron && (
+          <div className="stack" style={{ gap: 6, padding: "8px 4px", borderTop: "1px solid var(--border)" }}>
+            <button
+              type="button"
+              className={isShopServer ? "btn secondary" : "btn"}
+              disabled={serverBusy}
+              onClick={handleMakeServer}
+              style={{ fontSize: 12, padding: "8px 10px", display: "flex", alignItems: "center", gap: 6, justifyContent: "center" }}
+            >
+              <Server size={15} />
+              {serverBusy ? "Запуск…" : isShopServer ? `Сервер активен (${lanUrl.replace(/^https?:\/\//, "")})` : "Сделать сервером"}
+            </button>
+            <div className="row" style={{ gap: 4 }}>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => window.electronAPI?.openCustomerScreen?.()}
+                title="Открыть второй экран покупателя"
+                style={{ flex: 1, fontSize: 11, padding: "6px 8px", display: "flex", alignItems: "center", gap: 4, justifyContent: "center" }}
+              >
+                <Monitor size={14} /> 2-й экран
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => window.electronAPI?.swapScreens?.()}
+                title="Поменять экраны кассира и покупателя (F8)"
+                style={{ flex: 1, fontSize: 11, padding: "6px 8px", display: "flex", alignItems: "center", gap: 4, justifyContent: "center" }}
+              >
+                <RefreshCw size={14} /> Экраны F8
+              </button>
+            </div>
+          </div>
+        )}
+
+        {serverToast && (
+          <div
+            style={{
+              padding: "8px 10px",
+              borderRadius: 8,
+              background: "#ecfdf5",
+              border: "1px solid #34d399",
+              color: "#065f46",
+              fontSize: 12,
+              lineHeight: 1.35,
+            }}
+          >
+            {serverToast}
+          </div>
+        )}
+
         <button type="button" className="btn ghost" onClick={logout} style={{ justifyContent: "flex-start", display: "flex", gap: 8 }}>
           <LogOut size={18} /> Выйти
         </button>

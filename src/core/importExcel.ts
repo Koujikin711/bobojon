@@ -16,6 +16,8 @@ export interface ImportOptions {
   replaceFromFile?: boolean;
   /** Товары, которых нет в Excel, отключить */
   deactivateMissing?: boolean;
+  /** Фиксированная метка времени для начального сидирования */
+  timestampOverride?: number;
 }
 
 function cell(row: unknown[], idx: number): unknown {
@@ -45,7 +47,7 @@ export async function importProductsFromExcel(
   const byName = new Map(existing.map((p) => [p.name.trim().toLowerCase(), p]));
   const seen = new Set<string>();
 
-  const now = Date.now();
+  const now = opts.timestampOverride ?? Date.now();
   const toSave: Product[] = [];
 
   for (let i = 1; i < rows.length; i++) {
@@ -103,7 +105,7 @@ export async function importProductsFromExcel(
       result.updated += 1;
     } else {
       const p: Product = {
-        id: uid("prod"),
+        id: opts.timestampOverride ? `prod_seed_${i}` : uid("prod"),
         name,
         code,
         unit,
@@ -138,10 +140,15 @@ export async function importProductsFromExcel(
     await db.products.bulkPut(toSave);
   }
 
-  const settings = await db.settings.get("main");
-  if (settings) {
-    settings.revisedAt = Date.now();
-    await db.settings.put(settings);
+  if (!opts.timestampOverride) {
+    const settings = await db.settings.get("main");
+    if (settings) {
+      settings.revisedAt = Date.now();
+      await db.settings.put(settings);
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("bobojon-db-changed", { detail: { revisedAt: Date.now() } }));
+    }
   }
 
   return result;

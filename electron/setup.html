@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <title>Бобочон POS — настройка сервера моноблока</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: "Segoe UI", system-ui, sans-serif;
+        background: #14161c;
+        color: #f6f4f0;
+        display: grid;
+        place-items: center;
+        min-height: 100vh;
+      }
+      main {
+        width: min(440px, 92vw);
+        background: #1c1f28;
+        border-radius: 16px;
+        padding: 24px;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 22px;
+      }
+      p {
+        margin: 0 0 16px;
+        color: #b7aea3;
+        font-size: 14px;
+        line-height: 1.4;
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #e07a2f;
+        margin-bottom: 8px;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: #0f1116;
+        color: #f6f4f0;
+        border-radius: 10px;
+        padding: 12px 14px;
+        font-size: 15px;
+      }
+      button {
+        margin-top: 12px;
+        width: 100%;
+        border: 0;
+        border-radius: 10px;
+        background: #e07a2f;
+        color: #1c1917;
+        font-weight: 700;
+        font-size: 15px;
+        padding: 12px;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: #2b3040;
+        color: #f6f4f0;
+      }
+      .msg {
+        margin-top: 12px;
+        color: #86efac;
+        font-size: 13px;
+        min-height: 1.2em;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Бобочон POS — Моноблок</h1>
+      <p>Нажмите «Сделать этот моноблок сервером», чтобы все Android-телефоны и моноблок работали от этого компьютера.</p>
+      <button id="makeServer" type="button">Сделать этот моноблок сервером</button>
+      <div style="margin-top: 16px">
+        <label for="url">Или укажите адрес сервера</label>
+        <input id="url" type="text" placeholder="http://127.0.0.1:3851" />
+        <button id="go" class="secondary" type="button">Сохранить адрес</button>
+      </div>
+      <div class="msg" id="msg"></div>
+    </main>
+    <script>
+      const input = document.getElementById("url");
+      const msg = document.getElementById("msg");
+      const go = document.getElementById("go");
+      const makeServer = document.getElementById("makeServer");
+      window.bobojonPos.getDefaultServer().then((v) => {
+        input.value = v || "http://127.0.0.1:3851";
+      });
+      makeServer.addEventListener("click", async () => {
+        makeServer.disabled = true;
+        msg.textContent = "Запуск сервера на моноблоке…";
+        try {
+          const res = await window.bobojonPos.becomeShopServer("Бобочон");
+          if (res.ok) {
+            input.value = res.lanUrl;
+            msg.textContent = "Готово! Адрес сервера: " + res.lanUrl;
+          }
+        } catch (e) {
+          msg.textContent = String(e);
+        } finally {
+          makeServer.disabled = false;
+        }
+      });
+      go.addEventListener("click", async () => {
+        go.disabled = true;
+        try {
+          await window.bobojonPos.saveServer(input.value.trim());
+          window.close();
+        } finally {
+          go.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

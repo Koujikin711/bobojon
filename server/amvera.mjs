@@ -1,9 +1,10 @@
 /**
- * Amvera: SPA (dist) + sync snapshot API.
+ * Amvera: SPA (dist) + sync snapshot API + server-redirect + /downloads from /data/downloads.
  * Env: PORT, BOBOJON_DATA_DIR (default /data)
  */
 import http from "node:http";
 import fs from "node:fs/promises";
+import fssync from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,8 @@ const DIST = path.join(ROOT, "dist");
 const PORT = Number(process.env.PORT) || 80;
 const DATA_DIR = process.env.BOBOJON_DATA_DIR || "/data";
 const SNAPSHOT = path.join(DATA_DIR, "snapshot.json");
+const REDIRECT_FILE = path.join(DATA_DIR, "server-redirect.json");
+const DATA_DOWNLOADS = path.join(DATA_DIR, "downloads");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -26,16 +29,124 @@ const MIME = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json",
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
+  ".cmd": "application/octet-stream",
+  ".zip": "application/zip",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".xls": "application/vnd.ms-excel",
 };
 
-const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg", ".txt"]);
+const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg", ".txt", ".webmanifest"]);
+
+function recTime(item) {
+  if (!item || typeof item !== "object") return 0;
+  return Number(item.closedAt || item.updatedAt || item.revisedAt || item.createdAt || 0);
+}
+
+function mergeById(a = [], b = []) {
+  const map = new Map();
+  for (const item of [...a, ...b]) {
+    if (!item || typeof item !== "object") continue;
+    const id = String(item.id || "");
+    if (!id) continue;
+    const prev = map.get(id);
+    if (!prev) {
+      map.set(id, item);
+    } else {
+      const merged = recTime(item) >= recTime(prev) ? { ...prev, ...item } : { ...item, ...prev };
+      if (prev.voided || item.voided) merged.voided = true;
+      map.set(id, merged);
+    }
+  }
+  return [...map.values()];
+}
+
+function mergeUsers(a = [], b = []) {
+  const byLogin = new Map();
+  for (const u of [...a, ...b]) {
+    if (!u || typeof u !== "object") continue;
+    const key = String(u.login || u.id || "").trim().toLowerCase();
+    if (!key) continue;
+    const prev = byLogin.get(key);
+    if (!prev || recTime(u) >= recTime(prev)) {
+      byLogin.set(key, prev ? { ...prev, ...u, id: prev.id || u.id } : u);
+    }
+  }
+  return [...byLogin.values()];
+}
+
+function mergeProducts(a = [], b = []) {
+  const byKey = new Map();
+  for (const p of [...a, ...b]) {
+    if (!p || typeof p !== "object") continue;
+    const key = String(p.name || p.id || "").trim().toLowerCase();
+    if (!key) continue;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, p);
+    } else if (recTime(p) >= recTime(prev)) {
+      byKey.set(key, { ...prev, ...p, id: prev.id });
+    }
+  }
+  return [...byKey.values()];
+}
+
+function mergePartners(a = [], b = []) {
+  const byKey = new Map();
+  for (const p of [...a, ...b]) {
+    if (!p || typeof p !== "object") continue;
+    const key = String(p.id || `${p.type}:${(p.name || "").trim().toLowerCase()}`);
+    const prev = byKey.get(key);
+    if (!prev || recTime(p) >= recTime(prev)) {
+      byKey.set(key, prev ? { ...prev, ...p } : p);
+    }
+  }
+  return [...byKey.values()];
+}
+
+function mergeSettings(a = [], b = []) {
+  const list = [...a, ...b].filter((x) => x && typeof x === "object");
+  if (!list.length) return [];
+  let acc = { ...list[0] };
+  for (const s of list.slice(1)) {
+    const newer = (s.revisedAt || 0) >= (acc.revisedAt || 0);
+    const newerSwitch = (s.serverSwitchedAt || 0) >= (acc.serverSwitchedAt || 0);
+    acc = {
+      ...(newer ? { ...acc, ...s } : { ...s, ...acc }),
+      id: "main",
+      lastSaleNumber: Math.max(acc.lastSaleNumber || 0, s.lastSaleNumber || 0),
+      lastReceiptNumber: Math.max(acc.lastReceiptNumber || 0, s.lastReceiptNumber || 0),
+      revisedAt: Math.max(acc.revisedAt || 0, s.revisedAt || 0),
+      lanServerUrl: newerSwitch ? s.lanServerUrl || acc.lanServerUrl : acc.lanServerUrl || s.lanServerUrl,
+      lanAddresses: newerSwitch ? s.lanAddresses || acc.lanAddresses : acc.lanAddresses || s.lanAddresses,
+      serverSwitchedAt: Math.max(acc.serverSwitchedAt || 0, s.serverSwitchedAt || 0),
+    };
+  }
+  return [acc];
+}
+
+function mergeSnapshots(base, incoming) {
+  if (!base) return incoming;
+  if (!incoming) return base;
+  return {
+    users: mergeUsers(base.users, incoming.users),
+    products: mergeProducts(base.products, incoming.products),
+    partners: mergePartners(base.partners, incoming.partners),
+    sales: mergeById(base.sales, incoming.sales),
+    stockMoves: mergeById(base.stockMoves, incoming.stockMoves),
+    receipts: mergeById(base.receipts, incoming.receipts),
+    inventories: mergeById(base.inventories, incoming.inventories),
+    debtTx: mergeById(base.debtTx, incoming.debtTx),
+    settings: mergeSettings(base.settings, incoming.settings),
+    audit: mergeById(base.audit, incoming.audit),
+  };
+}
 
 async function ensure() {
   await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(DATA_DOWNLOADS, { recursive: true }).catch(() => undefined);
   try {
     await fs.access(SNAPSHOT);
   } catch {
@@ -53,24 +164,44 @@ async function writeSnap(data) {
   await fs.writeFile(SNAPSHOT, JSON.stringify(data, null, 2));
 }
 
+async function readRedirect() {
+  try {
+    return JSON.parse(await fs.readFile(REDIRECT_FILE, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function writeRedirect(data) {
+  await ensure();
+  await fs.writeFile(REDIRECT_FILE, JSON.stringify(data, null, 2));
+  return data;
+}
+
 function wantsGzip(req) {
   const ae = String(req.headers["accept-encoding"] || "");
   return /\bgzip\b/i.test(ae);
 }
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Private-Network": "true",
+};
+
 async function sendBody(req, res, code, headers, data) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  // X-Ext already holds ".js"/".css" — path.extname(".js") is "" in Node
   const ext = String(headers["X-Ext"] || "").toLowerCase();
   const { "X-Ext": _ext, ...outHeaders } = headers;
   const canGzip = COMPRESSIBLE.has(ext) || String(outHeaders["Content-Type"] || "").includes("json");
   if (canGzip && wantsGzip(req) && buf.length > 512) {
     const gz = await gzip(buf);
-    res.writeHead(code, { ...outHeaders, "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+    res.writeHead(code, { ...CORS_HEADERS, ...outHeaders, "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
     res.end(gz);
     return;
   }
-  res.writeHead(code, outHeaders);
+  res.writeHead(code, { ...CORS_HEADERS, ...outHeaders });
   res.end(buf);
 }
 
@@ -78,9 +209,6 @@ function sendJson(req, res, code, body) {
   const json = JSON.stringify(body);
   return sendBody(req, res, code, {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
     "Cache-Control": "no-store",
     "X-Ext": ".json",
   }, json);
@@ -88,7 +216,65 @@ function sendJson(req, res, code, body) {
 
 async function serveStatic(req, reqPath, res) {
   let rel = decodeURIComponent(reqPath.split("?")[0]);
+  if (rel === "/install") {
+    res.writeHead(302, { Location: "/#/install" });
+    res.end();
+    return;
+  }
+  if (rel === "/monoblock" || rel === "/terminal/download") {
+    res.writeHead(302, { Location: "/#/install?platform=windows" });
+    res.end();
+    return;
+  }
+  if (rel === "/android") {
+    res.writeHead(302, { Location: "/#/install?platform=android" });
+    res.end();
+    return;
+  }
+  if (rel === "/customer" || rel === "/terminal/customer") {
+    res.writeHead(302, { Location: "/#/customer" });
+    res.end();
+    return;
+  }
   if (rel === "/" || rel === "") rel = "/index.html";
+
+  // Check /data/downloads first for large monoblock zip files
+  if (rel.startsWith("/downloads/")) {
+    const rawName = path.basename(rel);
+    const fname = rawName === "Bobojon-Windows.zip" ? "Bobojon-POS-Terminal-win64.zip" : rawName;
+    for (const candidate of [
+      path.join(DATA_DOWNLOADS, fname),
+      path.join(DIST, "downloads", fname),
+      path.join(__dirname, "..", "public", "downloads", fname),
+    ]) {
+      try {
+        const st = await fs.stat(candidate);
+        if (st.isFile()) {
+          const ext = path.extname(fname).toLowerCase();
+          res.writeHead(200, {
+            ...CORS_HEADERS,
+            "Content-Type": MIME[ext] || "application/octet-stream",
+            "Content-Length": String(st.size),
+            "Content-Disposition": `attachment; filename="${fname}"`,
+            "Cache-Control": "no-cache",
+          });
+          fssync.createReadStream(candidate).pipe(res);
+          return;
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    if (fname === "Bobojon-POS-Terminal-win64.zip") {
+      res.writeHead(302, {
+        ...CORS_HEADERS,
+        Location: "https://github.com/Koujikin711/bobojon/releases/download/v1.0.0/Bobojon-POS-Terminal-win64.zip",
+      });
+      res.end();
+      return;
+    }
+  }
+
   const filePath = path.normalize(path.join(DIST, rel));
   if (!filePath.startsWith(DIST)) {
     res.writeHead(403);
@@ -104,7 +290,6 @@ async function serveStatic(req, reqPath, res) {
       "X-Ext": ext,
     }, data);
   } catch {
-    // SPA fallback
     try {
       const html = await fs.readFile(path.join(DIST, "index.html"));
       await sendBody(req, res, 200, {
@@ -128,12 +313,54 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
 
   if (req.method === "GET" && url.pathname === "/health") {
-    await sendJson(req, res, 200, { ok: true, app: "bobojon", port: PORT, gzip: true, v: 4 });
+    const serverRedirect = await readRedirect();
+    await sendJson(req, res, 200, { ok: true, app: "bobojon", port: PORT, gzip: true, v: 5, serverRedirect });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/server-redirect") {
+    const redirect = await readRedirect();
+    await sendJson(req, res, 200, { ok: true, redirect, serverRedirect: redirect });
+    return;
+  }
+
+  if (req.method === "PUT" && url.pathname.startsWith("/downloads/")) {
+    const fname = path.basename(url.pathname).replace(/[^\w.\-]+/g, "_");
+    const target = path.join(DATA_DOWNLOADS, fname);
+    await fs.mkdir(DATA_DOWNLOADS, { recursive: true });
+    await new Promise((resolve, reject) => {
+      const ws = fssync.createWriteStream(target);
+      req.pipe(ws);
+      ws.on("finish", resolve);
+      ws.on("error", reject);
+    });
+    const st = await fs.stat(target);
+    await sendJson(req, res, 200, { ok: true, file: fname, size: st.size });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/server-redirect") {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    try {
+      const body = JSON.parse(raw || "{}");
+      const saved = await writeRedirect({
+        lanServerUrl: String(body.lanServerUrl || "").trim().replace(/\/$/, ""),
+        lanAddresses: Array.isArray(body.lanAddresses) ? body.lanAddresses : [],
+        shopName: body.shopName || "Бобочон",
+        switchedAt: Number(body.switchedAt) || Date.now(),
+      });
+      await sendJson(req, res, 200, { ok: true, serverRedirect: saved });
+    } catch (e) {
+      await sendJson(req, res, 400, { ok: false, error: String(e) });
+    }
     return;
   }
 
   if (req.method === "GET" && url.pathname === "/snapshot") {
-    await sendJson(req, res, 200, await readSnap());
+    const snap = await readSnap();
+    const serverRedirect = await readRedirect();
+    await sendJson(req, res, 200, { ...snap, serverRedirect });
     return;
   }
 
@@ -147,13 +374,12 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = JSON.parse(raw || "{}");
       const current = await readSnap();
-      const incomingRev = Number(body.revisedAt) || 0;
-      if (incomingRev >= (current.revisedAt || 0)) {
-        await writeSnap({ revisedAt: incomingRev, payload: body.payload ?? null });
-        await sendJson(req, res, 200, { ok: true, revisedAt: incomingRev });
-      } else {
-        await sendJson(req, res, 409, { ok: false, reason: "stale", current });
-      }
+      const incomingRev = Number(body.revisedAt) || Date.now();
+      const mergedPayload = mergeSnapshots(current.payload, body.payload ?? null);
+      const nextRev = Math.max(current.revisedAt || 0, incomingRev, Date.now());
+      await writeSnap({ revisedAt: nextRev, payload: mergedPayload });
+      const serverRedirect = await readRedirect();
+      await sendJson(req, res, 200, { ok: true, revisedAt: nextRev, payload: mergedPayload, serverRedirect });
     } catch (e) {
       await sendJson(req, res, 400, { ok: false, error: String(e) });
     }
@@ -165,5 +391,5 @@ const server = http.createServer(async (req, res) => {
 
 await ensure();
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`bobojon amvera on :${PORT}, data ${DATA_DIR}, gzip-v4`);
+  console.log(`bobojon amvera on :${PORT}, data ${DATA_DIR}, gzip-v5`);
 });

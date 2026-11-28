@@ -5,20 +5,56 @@ import type { Product } from "../types";
 import { useAuth } from "../context/AuthContext";
 import { formatMoney, formatQty } from "../core/money";
 import { downloadBlob, exportProductsXlsx } from "../core/exportExcel";
+import { NumberField } from "../components/NumberField";
+import { formatNumInput, numOr } from "../core/numInput";
 
-const emptyForm = (): Omit<Product, "id" | "createdAt" | "updatedAt"> => ({
+type FormState = {
+  name: string;
+  code: string;
+  unit: string;
+  saleUnit: string;
+  costPrice: string;
+  wholesalePrice: string;
+  retailPrice: string;
+  comparePrice: string;
+  qtyWarehouse: string;
+  qtyShop: string;
+  barcode?: string;
+  note?: string;
+  active: boolean;
+};
+
+const emptyForm = (): FormState => ({
   name: "",
   code: "",
   unit: "штук",
   saleUnit: "штук",
-  costPrice: 0,
-  wholesalePrice: 0,
-  retailPrice: 0,
-  comparePrice: 0,
-  qtyWarehouse: 0,
-  qtyShop: 0,
+  costPrice: "",
+  wholesalePrice: "",
+  retailPrice: "",
+  comparePrice: "",
+  qtyWarehouse: "",
+  qtyShop: "",
   active: true,
 });
+
+function productToForm(p: Product): FormState {
+  return {
+    name: p.name,
+    code: p.code || "",
+    unit: p.unit,
+    saleUnit: p.saleUnit || p.unit,
+    costPrice: formatNumInput(p.costPrice),
+    wholesalePrice: formatNumInput(p.wholesalePrice),
+    retailPrice: formatNumInput(p.retailPrice),
+    comparePrice: formatNumInput(p.comparePrice || null),
+    qtyWarehouse: formatNumInput(p.qtyWarehouse),
+    qtyShop: formatNumInput(p.qtyShop),
+    barcode: p.barcode,
+    note: p.note,
+    active: p.active,
+  };
+}
 
 export function ProductsPage() {
   const { allow } = useAuth();
@@ -46,29 +82,42 @@ export function ProductsPage() {
     }
     const name = form.name.trim();
     if (!name) {
-      setMsg("Укажите название");
+      setMsg("Укажите название товара");
       return;
     }
     const now = Date.now();
+    const fields = {
+      name,
+      code: form.code.trim(),
+      unit: form.unit.trim() || "штук",
+      saleUnit: form.saleUnit.trim() || form.unit.trim() || "штук",
+      costPrice: numOr(form.costPrice, 0),
+      wholesalePrice: numOr(form.wholesalePrice, 0),
+      retailPrice: numOr(form.retailPrice, 0),
+      comparePrice: numOr(form.comparePrice, 0),
+      qtyWarehouse: numOr(form.qtyWarehouse, 0),
+      qtyShop: numOr(form.qtyShop, 0),
+      barcode: form.barcode?.trim() || undefined,
+      note: form.note?.trim() || undefined,
+      active: form.active,
+    };
     if (editId) {
       const prev = await db.products.get(editId);
       if (!prev) return;
       await db.products.put({
         ...prev,
-        ...form,
-        name,
+        ...fields,
         updatedAt: now,
       });
-      setMsg("Сохранено");
+      setMsg("Товар сохранён");
     } else {
       await db.products.add({
         id: uid("prod"),
-        ...form,
-        name,
+        ...fields,
         createdAt: now,
         updatedAt: now,
       });
-      setMsg("Товар создан");
+      setMsg("Товар добавлен");
     }
     setForm(emptyForm());
     setEditId(null);
@@ -77,25 +126,14 @@ export function ProductsPage() {
       settings.revisedAt = Date.now();
       await db.settings.put(settings);
     }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("bobojon-db-changed", { detail: { revisedAt: Date.now() } }));
+    }
   }
 
   function startEdit(p: Product) {
     setEditId(p.id);
-    setForm({
-      name: p.name,
-      code: p.code || "",
-      unit: p.unit,
-      saleUnit: p.saleUnit || p.unit,
-      costPrice: p.costPrice,
-      wholesalePrice: p.wholesalePrice,
-      retailPrice: p.retailPrice,
-      comparePrice: p.comparePrice || 0,
-      qtyWarehouse: p.qtyWarehouse,
-      qtyShop: p.qtyShop,
-      barcode: p.barcode,
-      note: p.note,
-      active: p.active,
-    });
+    setForm(productToForm(p));
   }
 
   return (
@@ -103,7 +141,7 @@ export function ProductsPage() {
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h1 style={{ margin: 0 }}>Товары ({products.length})</h1>
         <div className="row">
-          <input className="input" style={{ width: 260 }} placeholder="Поиск…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input" style={{ width: 260 }} placeholder="Поиск по названию или коду…" value={q} onChange={(e) => setQ(e.target.value)} />
           {allow("export") && (
             <button
               className="btn secondary"
@@ -118,42 +156,93 @@ export function ProductsPage() {
 
       {allow("products.edit") && (
         <div className="card stack">
-          <h2 style={{ margin: 0 }}>{editId ? "Редактирование" : "Новый товар"}</h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
-            <input className="input" placeholder="Название" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <input className="input" placeholder="Код" value={form.code || ""} onChange={(e) => setForm({ ...form, code: e.target.value })} />
-            <input className="input" placeholder="Ед." value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} />
-            <input className="input" placeholder="Ед. продажи" value={form.saleUnit || ""} onChange={(e) => setForm({ ...form, saleUnit: e.target.value })} />
-            {allow("products.cost") && (
+          <h2 style={{ margin: 0 }}>{editId ? "Редактирование товара" : "Новый товар"}</h2>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Название товара *</span>
               <input
                 className="input"
-                type="number"
-                placeholder="Закуп"
-                value={form.costPrice}
-                onChange={(e) => setForm({ ...form, costPrice: Number(e.target.value) })}
+                placeholder="Напр.: Молния 20 см чёрная"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
               />
+            </label>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Код / артикул</span>
+              <input
+                className="input"
+                placeholder="Напр.: M-20-BLK"
+                value={form.code || ""}
+                onChange={(e) => setForm({ ...form, code: e.target.value })}
+              />
+            </label>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Единица учёта</span>
+              <input
+                className="input"
+                placeholder="штук, метр, рулон, пачка"
+                value={form.unit}
+                onChange={(e) => setForm({ ...form, unit: e.target.value })}
+              />
+            </label>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Единица продажи</span>
+              <input
+                className="input"
+                placeholder="штук, метр, пачка"
+                value={form.saleUnit || ""}
+                onChange={(e) => setForm({ ...form, saleUnit: e.target.value })}
+              />
+            </label>
+            {allow("products.cost") && (
+              <label className="stack" style={{ gap: 4 }}>
+                <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Цена закупа (сомони)</span>
+                <NumberField
+                  placeholder="Напр.: 3.50"
+                  value={form.costPrice}
+                  onChange={(costPrice) => setForm({ ...form, costPrice })}
+                />
+              </label>
             )}
-            <input
-              className="input"
-              type="number"
-              placeholder="Опт"
-              value={form.wholesalePrice}
-              onChange={(e) => setForm({ ...form, wholesalePrice: Number(e.target.value) })}
-            />
-            <input
-              className="input"
-              type="number"
-              placeholder="Розница"
-              value={form.retailPrice}
-              onChange={(e) => setForm({ ...form, retailPrice: Number(e.target.value) })}
-            />
-            <label className="row">
-              <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Активен
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Оптовая цена (сомони)</span>
+              <NumberField
+                placeholder="Напр.: 5.00"
+                value={form.wholesalePrice}
+                onChange={(wholesalePrice) => setForm({ ...form, wholesalePrice })}
+              />
+            </label>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Розничная цена (сомони)</span>
+              <NumberField
+                placeholder="Напр.: 7.00"
+                value={form.retailPrice}
+                onChange={(retailPrice) => setForm({ ...form, retailPrice })}
+              />
+            </label>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Остаток на складе</span>
+              <NumberField
+                placeholder="Кол-во на складе"
+                value={form.qtyWarehouse}
+                onChange={(qtyWarehouse) => setForm({ ...form, qtyWarehouse })}
+              />
+            </label>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Остаток в дуконе (магазине)</span>
+              <NumberField
+                placeholder="Кол-во в дуконе"
+                value={form.qtyShop}
+                onChange={(qtyShop) => setForm({ ...form, qtyShop })}
+              />
+            </label>
+            <label className="row" style={{ alignSelf: "end", paddingBottom: 10 }}>
+              <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Активен в продаже
             </label>
           </div>
           <div className="row">
             <button className="btn" type="button" onClick={save}>
-              Сохранить
+              {editId ? "Сохранить изменения" : "Добавить товар"}
             </button>
             {editId && (
               <button

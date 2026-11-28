@@ -7,6 +7,8 @@ import { formatMoney, formatQty } from "../core/money";
 import { stockValue, writeOff } from "../core/stock";
 import { downloadBlob, exportStockValueXlsx } from "../core/exportExcel";
 import { LOCATION_LABELS, type Location } from "../types";
+import { NumberField } from "../components/NumberField";
+import { numOr } from "../core/numInput";
 
 export function StockPage() {
   const { user, allow } = useAuth();
@@ -15,7 +17,7 @@ export function StockPage() {
   const [q, setQ] = useState("");
   const [value, setValue] = useState<Awaited<ReturnType<typeof stockValue>> | null>(null);
   const [woId, setWoId] = useState("");
-  const [woQty, setWoQty] = useState(1);
+  const [woQty, setWoQty] = useState("");
   const [woLoc, setWoLoc] = useState<Location>("shop");
   const [msg, setMsg] = useState("");
 
@@ -39,7 +41,13 @@ export function StockPage() {
   async function doWriteOff() {
     if (!user || !allow("stock.manage")) return;
     try {
-      await writeOff({ productId: woId, qty: woQty, location: woLoc, user, note: "Списание" });
+      const q = numOr(woQty, 0);
+      if (q <= 0) {
+        setMsg("Укажите количество");
+        return;
+      }
+      await writeOff({ productId: woId, qty: q, location: woLoc, user, note: "Списание" });
+      setWoQty("");
       setMsg("Списано");
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -95,7 +103,7 @@ export function StockPage() {
             <option value="shop">Дукон</option>
             <option value="warehouse">Склад</option>
           </select>
-          <input className="input" style={{ width: 100 }} type="number" value={woQty} onChange={(e) => setWoQty(Number(e.target.value))} />
+          <NumberField style={{ width: 120 }} placeholder="Количество" value={woQty} onChange={setWoQty} />
           <button className="btn danger" type="button" onClick={doWriteOff} disabled={!woId}>
             Списать
           </button>

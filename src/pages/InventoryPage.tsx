@@ -83,8 +83,10 @@ export function InventoryPage() {
                       <input
                         className="input"
                         style={{ width: 100 }}
-                        type="number"
-                        defaultValue={l.counted ?? ""}
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="Факт"
+                        defaultValue={l.counted == null ? "" : String(l.counted)}
                         onBlur={(e) => count(l.productId, e.target.value)}
                       />
                     ) : (

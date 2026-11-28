@@ -97,6 +97,9 @@ export async function createReceipt(input: {
         });
       }
 
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("bobojon-db-changed", { detail: { revisedAt: Date.now() } }));
+      }
       return doc;
   });
 }

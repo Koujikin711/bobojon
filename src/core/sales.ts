@@ -147,6 +147,9 @@ export async function createSale(input: {
         });
       }
 
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("bobojon-db-changed", { detail: { revisedAt: Date.now() } }));
+      }
       return sale;
   });
 }

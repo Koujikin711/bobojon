@@ -47,6 +47,19 @@ export function uid(prefix = "id"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+export async function touchRevisedAt(): Promise<number> {
+  const now = Date.now();
+  const settings = await db.settings.get("main");
+  if (settings) {
+    settings.revisedAt = now;
+    await db.settings.put(settings);
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("bobojon-db-changed", { detail: { revisedAt: now } }));
+  }
+  return now;
+}
+
 export async function hashPassword(password: string): Promise<string> {
   const data = new TextEncoder().encode(`bobojon:${password}`);
   const buf = await crypto.subtle.digest("SHA-256", data);
@@ -56,48 +69,48 @@ export async function hashPassword(password: string): Promise<string> {
 export async function ensureSeed(): Promise<void> {
   const count = await db.users.count();
   if (count === 0) {
-    const now = Date.now();
+    const seedTime = 1700000000000;
     const users: User[] = [
       {
-        id: uid("user"),
+        id: "user_director",
         login: "director",
         name: "Директор",
         role: "director",
         passwordHash: await hashPassword("1234"),
         active: true,
-        createdAt: now,
+        createdAt: seedTime,
       },
       {
-        id: uid("user"),
+        id: "user_seller",
         login: "seller",
         name: "Продавец",
         role: "seller",
         passwordHash: await hashPassword("1111"),
         active: true,
-        createdAt: now,
+        createdAt: seedTime,
       },
       {
-        id: uid("user"),
+        id: "user_accountant",
         login: "accountant",
         name: "Бухгалтер",
         role: "accountant",
         passwordHash: await hashPassword("2222"),
         active: true,
-        createdAt: now,
+        createdAt: seedTime,
       },
       {
-        id: uid("user"),
+        id: "user_warehouse",
         login: "warehouse",
         name: "Завсклад",
         role: "warehouse",
         passwordHash: await hashPassword("3333"),
         active: true,
-        createdAt: now,
+        createdAt: seedTime,
       },
     ];
 
     await db.transaction("rw", db.users, db.settings, async () => {
-      await db.users.bulkAdd(users);
+      await db.users.bulkPut(users);
       await db.settings.put(defaultSettings());
     });
   } else {
@@ -107,11 +120,15 @@ export async function ensureSeed(): Promise<void> {
     }
   }
 
-  await ensureClientCatalog();
+  // Загружаем базовый прайс из Excel только если в базе ещё нет товаров
+  const productCount = await db.products.count();
+  if (productCount === 0) {
+    await ensureClientCatalog(1700000000000);
+  }
 }
 
-/** Загрузка/обновление прайса клиента из public/client-price.xlsx */
-export async function ensureClientCatalog(): Promise<{
+/** Загрузка прайса клиента из public/client-price.xlsx */
+export async function ensureClientCatalog(timestampOverride?: number): Promise<{
   imported: boolean;
   created: number;
   updated: number;
@@ -129,7 +146,8 @@ export async function ensureClientCatalog(): Promise<{
     const { importProductsFromExcel } = await import("./core/importExcel");
     const result = await importProductsFromExcel(buf, {
       replaceFromFile: true,
-      deactivateMissing: true,
+      deactivateMissing: false,
+      timestampOverride,
     });
     return {
       imported: true,
@@ -154,6 +172,6 @@ function defaultSettings(): AppSettings {
     receiptFooter: "Раҳмат! Спасибо за покупку!",
     lastSaleNumber: 0,
     lastReceiptNumber: 0,
-    revisedAt: Date.now(),
+    revisedAt: 1700000000000,
   };
 }
