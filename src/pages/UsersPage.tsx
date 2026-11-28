@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { liveQuery } from "dexie";
 import { db, hashPassword, uid } from "../db";
+import { useAuth } from "../context/AuthContext";
 import type { Role, User } from "../types";
 import { ROLE_LABELS } from "../types";
 
 export function UsersPage() {
+  const { user: me } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [login, setLogin] = useState("");
   const [name, setName] = useState("");
@@ -49,9 +51,26 @@ export function UsersPage() {
     setMsg(`Пароль обновлён: ${u.login}`);
   }
 
+  async function remove(u: User) {
+    if (me?.id === u.id) {
+      setMsg("Нельзя удалить себя");
+      return;
+    }
+    if (u.role === "director") {
+      const otherDirectors = users.filter((x) => x.role === "director" && x.id !== u.id);
+      if (otherDirectors.length === 0) {
+        setMsg("Нельзя удалить последнего директора");
+        return;
+      }
+    }
+    if (!confirm(`Удалить сотрудника «${u.name}» (${u.login})?`)) return;
+    await db.users.delete(u.id);
+    setMsg(`Удалён: ${u.login}`);
+  }
+
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <h1 style={{ margin: 0 }}>Пользователи и роли</h1>
+    <div className="page">
+      <h1>Пользователи и роли</h1>
       <div className="card row">
         <input className="input" style={{ width: 140 }} placeholder="Логин" value={login} onChange={(e) => setLogin(e.target.value)} />
         <input className="input" style={{ width: 160 }} placeholder="Имя" value={name} onChange={(e) => setName(e.target.value)} />
@@ -62,7 +81,7 @@ export function UsersPage() {
         </select>
         <input className="input" style={{ width: 120 }} placeholder="Пароль" value={password} onChange={(e) => setPassword(e.target.value)} />
         <button className="btn" type="button" onClick={create}>Создать</button>
-        {msg && <span className="muted">{msg}</span>}
+        {msg && <span className="msg">{msg}</span>}
       </div>
       <div className="card">
         <table className="table">
@@ -79,6 +98,9 @@ export function UsersPage() {
                 <td className="row">
                   <button className="btn secondary" type="button" onClick={() => toggle(u)}>{u.active ? "Выкл" : "Вкл"}</button>
                   <button className="btn secondary" type="button" onClick={() => resetPass(u)}>Пароль</button>
+                  <button className="btn danger" type="button" onClick={() => remove(u)} disabled={me?.id === u.id}>
+                    Удалить
+                  </button>
                 </td>
               </tr>
             ))}

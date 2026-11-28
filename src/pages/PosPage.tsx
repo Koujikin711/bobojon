@@ -206,9 +206,9 @@ export function PosPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 14 }}>
-      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
-        <h1 style={{ margin: 0 }}>Касса</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1>Касса</h1>
         <div className="row" style={{ flexWrap: "wrap" }}>
           {isMonoblock ? (
             <>
@@ -266,19 +266,24 @@ export function PosPage() {
         <div className="card">
           <div className="product-grid">
             {filtered.map((p) => (
-              <button key={p.id} type="button" className="product-tile" onClick={() => addProduct(p)}>
+              <button
+                key={p.id}
+                type="button"
+                className={`product-tile${p.qtyWarehouse + p.qtyShop <= 0 ? " out" : ""}`}
+                onClick={() => addProduct(p)}
+              >
                 <div style={{ fontWeight: 700 }}>{p.name}</div>
                 <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                   {p.unit} · склад {formatQty(p.qtyWarehouse)} · дукон {formatQty(p.qtyShop)}
                 </div>
-                <div style={{ marginTop: 8, fontWeight: 800, color: "var(--brand)" }}>{formatMoney(priceForMode(p, mode))}</div>
+                <div style={{ marginTop: 8, fontWeight: 800, color: "var(--cyan)" }}>{formatMoney(priceForMode(p, mode))}</div>
               </button>
             ))}
           </div>
         </div>
 
         <div className="card stack">
-          <h2 style={{ margin: 0 }}>Чек</h2>
+          <h2>Чек</h2>
           <div style={{ maxHeight: 320, overflow: "auto" }}>
             <table className="table">
               <thead>

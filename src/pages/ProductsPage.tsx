@@ -137,9 +137,9 @@ export function ProductsPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h1 style={{ margin: 0 }}>Товары ({products.length})</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1>Товары ({products.length})</h1>
         <div className="row">
           <input className="input" style={{ width: 260 }} placeholder="Поиск по названию или коду…" value={q} onChange={(e) => setQ(e.target.value)} />
           {allow("export") && (
@@ -156,10 +156,10 @@ export function ProductsPage() {
 
       {allow("products.edit") && (
         <div className="card stack">
-          <h2 style={{ margin: 0 }}>{editId ? "Редактирование товара" : "Новый товар"}</h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Название товара *</span>
+          <h2>{editId ? "Редактирование товара" : "Новый товар"}</h2>
+          <div className="form-grid">
+            <label className="field">
+              <span>Название товара *</span>
               <input
                 className="input"
                 placeholder="Напр.: Молния 20 см чёрная"
@@ -167,8 +167,8 @@ export function ProductsPage() {
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
               />
             </label>
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Код / артикул</span>
+            <label className="field">
+              <span>Код / артикул</span>
               <input
                 className="input"
                 placeholder="Напр.: M-20-BLK"
@@ -176,8 +176,8 @@ export function ProductsPage() {
                 onChange={(e) => setForm({ ...form, code: e.target.value })}
               />
             </label>
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Единица учёта</span>
+            <label className="field">
+              <span>Единица учёта</span>
               <input
                 className="input"
                 placeholder="штук, метр, рулон, пачка"
@@ -185,8 +185,8 @@ export function ProductsPage() {
                 onChange={(e) => setForm({ ...form, unit: e.target.value })}
               />
             </label>
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Единица продажи</span>
+            <label className="field">
+              <span>Единица продажи</span>
               <input
                 className="input"
                 placeholder="штук, метр, пачка"
@@ -195,8 +195,8 @@ export function ProductsPage() {
               />
             </label>
             {allow("products.cost") && (
-              <label className="stack" style={{ gap: 4 }}>
-                <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Цена закупа (сомони)</span>
+              <label className="field">
+                <span>Цена закупа (сомони)</span>
                 <NumberField
                   placeholder="Напр.: 3.50"
                   value={form.costPrice}
@@ -204,40 +204,45 @@ export function ProductsPage() {
                 />
               </label>
             )}
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Оптовая цена (сомони)</span>
+            <label className="field">
+              <span>Оптовая цена (сомони)</span>
               <NumberField
                 placeholder="Напр.: 5.00"
                 value={form.wholesalePrice}
                 onChange={(wholesalePrice) => setForm({ ...form, wholesalePrice })}
               />
             </label>
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Розничная цена (сомони)</span>
+            <label className="field">
+              <span>Розничная цена (сомони)</span>
               <NumberField
                 placeholder="Напр.: 7.00"
                 value={form.retailPrice}
                 onChange={(retailPrice) => setForm({ ...form, retailPrice })}
               />
             </label>
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Остаток на складе</span>
+            <label className="field">
+              <span>Остаток на складе</span>
               <NumberField
                 placeholder="Кол-во на складе"
                 value={form.qtyWarehouse}
                 onChange={(qtyWarehouse) => setForm({ ...form, qtyWarehouse })}
               />
             </label>
-            <label className="stack" style={{ gap: 4 }}>
-              <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Остаток в дуконе (магазине)</span>
+            <label className="field">
+              <span>Остаток в дуконе (магазине)</span>
               <NumberField
                 placeholder="Кол-во в дуконе"
                 value={form.qtyShop}
                 onChange={(qtyShop) => setForm({ ...form, qtyShop })}
               />
             </label>
-            <label className="row" style={{ alignSelf: "end", paddingBottom: 10 }}>
-              <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Активен в продаже
+            <label className="field">
+              <span>В продаже</span>
+              <span className="row">
+                <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />
+                Показывать в кассе и на складе
+              </span>
+              <span className="muted">Снять галочку — товар спрячется, из базы не удалится.</span>
             </label>
           </div>
           <div className="row">
@@ -276,24 +281,27 @@ export function ProductsPage() {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((p) => (
-              <tr key={p.id} style={{ opacity: p.active ? 1 : 0.5 }}>
-                <td>{p.name}</td>
-                <td>{p.unit}</td>
-                {allow("products.cost") && <td>{formatMoney(p.costPrice)}</td>}
-                <td>{formatMoney(p.wholesalePrice)}</td>
-                <td>{formatMoney(p.retailPrice)}</td>
-                <td>{formatQty(p.qtyWarehouse)}</td>
-                <td>{formatQty(p.qtyShop)}</td>
-                <td>
-                  {allow("products.edit") && (
-                    <button className="btn secondary" type="button" onClick={() => startEdit(p)}>
-                      Изм.
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {filtered.map((p) => {
+              const total = p.qtyWarehouse + p.qtyShop;
+              return (
+                <tr key={p.id} className={total <= 0 && p.active ? "out" : undefined} style={{ opacity: p.active ? 1 : 0.5 }}>
+                  <td>{p.name}</td>
+                  <td>{p.unit}</td>
+                  {allow("products.cost") && <td>{formatMoney(p.costPrice)}</td>}
+                  <td>{formatMoney(p.wholesalePrice)}</td>
+                  <td>{formatMoney(p.retailPrice)}</td>
+                  <td className={p.qtyWarehouse <= 0 ? "qty-zero" : undefined}>{formatQty(p.qtyWarehouse)}</td>
+                  <td className={p.qtyShop <= 0 ? "qty-zero" : undefined}>{formatQty(p.qtyShop)}</td>
+                  <td>
+                    {allow("products.edit") && (
+                      <button className="btn secondary" type="button" onClick={() => startEdit(p)}>
+                        Изм.
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

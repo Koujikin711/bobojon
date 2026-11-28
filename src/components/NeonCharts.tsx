@@ -5,6 +5,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   Pie,
   PieChart,
@@ -13,6 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { formatMoney } from "../core/money";
 
 const NEON = {
   cyan: "#0b8f9e",
@@ -40,22 +42,111 @@ export function NeonBarChart({
   data,
   xKey,
   bars,
+  height = 280,
+  showLabels = false,
+  layout = "horizontal",
 }: {
   data: Array<Record<string, string | number>>;
   xKey: string;
   bars: Array<{ key: string; color: string; name?: string }>;
+  height?: number;
+  showLabels?: boolean;
+  layout?: "horizontal" | "vertical";
 }) {
   if (!data.length) return <div className="empty-neon">Нет данных для графика</div>;
+  const gid = (key: string) => `bar-g-${key.replace(/\s+/g, "-")}`;
+  const vertical = layout === "vertical";
   return (
-    <ResponsiveContainer width="100%" height={280}>
-      <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
-        <CartesianGrid stroke={NEON.grid} strokeDasharray="3 3" />
-        <XAxis dataKey={xKey} stroke={NEON.text} tick={{ fill: NEON.text, fontSize: 11 }} interval={0} angle={-20} textAnchor="end" height={60} />
-        <YAxis stroke={NEON.text} tick={{ fill: NEON.text, fontSize: 11 }} />
-        <Tooltip contentStyle={tooltipStyle} />
-        <Legend />
+    <ResponsiveContainer width="100%" height={height}>
+      <BarChart
+        data={data}
+        layout={layout}
+        margin={{ top: showLabels && !vertical ? 28 : 12, right: vertical ? 56 : 12, left: 4, bottom: 8 }}
+        barCategoryGap="28%"
+      >
+        <defs>
+          {bars.map((b) => (
+            <linearGradient
+              key={b.key}
+              id={gid(b.key)}
+              x1="0"
+              y1="0"
+              x2={vertical ? "1" : "0"}
+              y2={vertical ? "0" : "1"}
+            >
+              <stop offset="0%" stopColor={b.color} stopOpacity={1} />
+              <stop offset="100%" stopColor={b.color} stopOpacity={0.45} />
+            </linearGradient>
+          ))}
+        </defs>
+        <CartesianGrid stroke={NEON.grid} strokeDasharray="4 6" vertical={!vertical} horizontal={vertical ? false : true} />
+        {vertical ? (
+          <>
+            <XAxis
+              type="number"
+              stroke={NEON.text}
+              tick={{ fill: NEON.text, fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={(v: number) => Number(v).toLocaleString("ru-RU")}
+            />
+            <YAxis
+              type="category"
+              dataKey={xKey}
+              stroke={NEON.text}
+              tick={{ fill: "#152033", fontSize: 13, fontWeight: 700 }}
+              axisLine={false}
+              tickLine={false}
+              width={110}
+            />
+          </>
+        ) : (
+          <>
+            <XAxis
+              dataKey={xKey}
+              stroke={NEON.text}
+              tick={{ fill: NEON.text, fontSize: 12, fontWeight: 600 }}
+              axisLine={false}
+              tickLine={false}
+              interval={0}
+              angle={data.length > 4 ? -18 : 0}
+              textAnchor={data.length > 4 ? "end" : "middle"}
+              height={data.length > 4 ? 56 : 36}
+            />
+            <YAxis
+              stroke={NEON.text}
+              tick={{ fill: NEON.text, fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={(v: number) => Number(v).toLocaleString("ru-RU")}
+              width={64}
+            />
+          </>
+        )}
+        <Tooltip
+          cursor={{ fill: "rgba(11, 143, 158, 0.08)" }}
+          contentStyle={tooltipStyle}
+          formatter={(value, name) => [formatMoney(Number(value)), String(name)]}
+        />
+        {bars.length > 1 && <Legend />}
         {bars.map((b) => (
-          <Bar key={b.key} dataKey={b.key} name={b.name || b.key} fill={b.color} radius={[6, 6, 0, 0]} />
+          <Bar
+            key={b.key}
+            dataKey={b.key}
+            name={b.name || b.key}
+            fill={`url(#${gid(b.key)})`}
+            radius={vertical ? [0, 10, 10, 0] : [10, 10, 4, 4]}
+            maxBarSize={vertical ? 28 : 72}
+          >
+            {showLabels && (
+              <LabelList
+                dataKey={b.key}
+                position={vertical ? "right" : "top"}
+                formatter={(v) => Number(v).toLocaleString("ru-RU")}
+                style={{ fill: "#152033", fontSize: 12, fontWeight: 700 }}
+              />
+            )}
+          </Bar>
         ))}
       </BarChart>
     </ResponsiveContainer>

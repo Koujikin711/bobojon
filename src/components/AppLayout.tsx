@@ -89,6 +89,12 @@ export function AppLayout() {
     items.push(NAV.find((n) => n.to === "/pos")!);
   }
 
+  const roleLabel = ROLE_LABELS[user.role];
+  const who =
+    user.name.trim().toLowerCase() === roleLabel.toLowerCase()
+      ? roleLabel
+      : `${user.name} · ${roleLabel}`;
+
   async function handleMakeServer() {
     setServerBusy(true);
     setServerToast("Перенос данных с Amvera и запуск сервера моноблока…");
@@ -110,11 +116,9 @@ export function AppLayout() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div style={{ padding: "6px 10px 12px" }}>
+        <div className="sidebar-brand">
           <div className="brand">Бобочон POS</div>
-          <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-            {user.name} · {ROLE_LABELS[user.role]}
-          </div>
+          <div className="sidebar-who">{who}</div>
           <div
             style={{
               marginTop: 8,
@@ -145,8 +149,6 @@ export function AppLayout() {
           <Download size={18} />
           Моноблок / Android
         </NavLink>
-
-        <div style={{ flex: 1 }} />
 
         {isElectron && (
           <div className="stack" style={{ gap: 6, padding: "8px 4px", borderTop: "1px solid var(--border)" }}>
@@ -199,9 +201,11 @@ export function AppLayout() {
           </div>
         )}
 
-        <button type="button" className="btn ghost" onClick={logout} style={{ justifyContent: "flex-start", display: "flex", gap: 8 }}>
-          <LogOut size={18} /> Выйти
-        </button>
+        <div className="sidebar-foot">
+          <button type="button" className="btn ghost" onClick={logout} style={{ justifyContent: "flex-start", display: "flex", gap: 8, width: "100%" }}>
+            <LogOut size={18} /> Выйти
+          </button>
+        </div>
       </aside>
       <main className="main">
         <Outlet />

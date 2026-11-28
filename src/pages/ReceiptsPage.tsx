@@ -88,8 +88,8 @@ export function ReceiptsPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <h1 style={{ margin: 0 }}>Приход товара</h1>
+    <div className="page">
+      <h1>Приход товара</h1>
       <div className="card stack">
         <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
           <label className="stack" style={{ flex: 1, minWidth: 220, gap: 4 }}>
@@ -170,7 +170,7 @@ export function ReceiptsPage() {
       </div>
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Последние приходы</h2>
+        <h2>Последние приходы</h2>
         <table className="table">
           <thead>
             <tr><th>№</th><th>Дата</th><th>Поставщик</th><th>Сумма</th><th>Долг</th><th>Кто</th></tr>

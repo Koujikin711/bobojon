@@ -86,9 +86,9 @@ export function SettingsPage() {
     : "";
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h1 style={{ margin: 0 }}>Настройки и сервер моноблока</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1>Настройки и сервер моноблока</h1>
         <Link to="/install" className="btn secondary" style={{ textDecoration: "none" }}>
           🖥📱 Ссылки для установки (Моноблок / Android)
         </Link>

@@ -41,8 +41,8 @@ export function TransferPage() {
   }
 
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <h1 style={{ margin: 0 }}>Перемещение склад ↔ дукон</h1>
+    <div className="page">
+      <h1>Перемещение склад ↔ дукон</h1>
       <div className="card stack" style={{ maxWidth: 560 }}>
         <select className="select" value={productId} onChange={(e) => setProductId(e.target.value)}>
           <option value="">Товар…</option>
