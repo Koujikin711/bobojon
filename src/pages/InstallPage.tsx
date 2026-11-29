@@ -10,9 +10,9 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const LAPTOP_ZIP_HREF = "/downloads/Bobojon-Windows-Laptop-win64.zip";
-const LAPTOP_CMD_HREF = "/downloads/Install-Bobojon-Windows.cmd";
+const LAPTOP_CMD_HREF = "/downloads/Bobojon-Laptop.cmd";
 const MONOBLOCK_ZIP_HREF = "/downloads/Bobojon-POS-Terminal-win64.zip";
-const MONOBLOCK_CMD_HREF = "/downloads/Install-Bobojon-POS.cmd";
+const MONOBLOCK_CMD_HREF = "/downloads/Bobojon-POS.cmd";
 const ANDROID_APK_HREF = "/downloads/Bobojon.apk";
 
 export function InstallPage() {
@@ -161,10 +161,10 @@ export function InstallPage() {
             <a
               className="btn secondary"
               href={LAPTOP_CMD_HREF}
-              download="Install-Bobojon-Windows.cmd"
+              download="Bobojon-Laptop.cmd"
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
-              ⚡ Автоустановщик для Ноутбука в 1 клик (.cmd)
+              ⚡ Быстрый установщик для Ноутбука (.cmd)
             </a>
           </div>
 
@@ -232,10 +232,10 @@ export function InstallPage() {
             <a
               className="btn secondary"
               href={MONOBLOCK_CMD_HREF}
-              download="Install-Bobojon-POS.cmd"
+              download="Bobojon-POS.cmd"
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
-              ⚡ Автоустановщик для Моноблока в 1 клик (.cmd)
+              ⚡ Быстрый установщик для Моноблока (.cmd)
             </a>
           </div>
         </section>

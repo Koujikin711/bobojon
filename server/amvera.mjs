@@ -274,9 +274,9 @@ async function serveStatic(req, reqPath, res) {
     const rawName = path.basename(rel);
     const fname = rawName === "Bobojon-Windows.zip" ? "Bobojon-Windows-Laptop-win64.zip" : rawName;
     for (const candidate of [
-      path.join(DATA_DOWNLOADS, fname),
       path.join(DIST, "downloads", fname),
       path.join(__dirname, "..", "public", "downloads", fname),
+      path.join(DATA_DOWNLOADS, fname),
     ]) {
       try {
         const st = await fs.stat(candidate);

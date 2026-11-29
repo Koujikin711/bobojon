@@ -2,10 +2,10 @@
  * Собирает два отдельных Windows-пакета:
  * 1) Ноутбук владельца (Windows Desktop + кнопка «Сделать сервером» у директора + фоновый сервер):
  *    - public/downloads/Bobojon-Windows-Laptop-win64.zip
- *    - public/downloads/Install-Bobojon-Windows.cmd
+ *    - public/downloads/Bobojon-Laptop.cmd и Install-Bobojon-Windows.cmd (с CRLF!)
  * 2) Моноблок POS (Двухэкранный кассовый терминал по образцу Kabir POS, без кнопки «Сделать сервером»):
  *    - public/downloads/Bobojon-POS-Terminal-win64.zip
- *    - public/downloads/Install-Bobojon-POS.cmd
+ *    - public/downloads/Bobojon-POS.cmd и Install-Bobojon-POS.cmd (с CRLF!)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +18,13 @@ const outDir = path.join(root, "public", "downloads");
 
 const laptopZipPath = path.join(outDir, "Bobojon-Windows-Laptop-win64.zip");
 const posZipPath = path.join(outDir, "Bobojon-POS-Terminal-win64.zip");
+
+function writeCrlfCmd(srcPath, destPaths) {
+  const raw = fs.readFileSync(srcPath, "utf8").replace(/\r?\n/g, "\r\n");
+  for (const dest of destPaths) {
+    fs.writeFileSync(dest, raw, "utf8");
+  }
+}
 
 function findUnpacked() {
   if (!fs.existsSync(release)) return null;
@@ -36,18 +43,18 @@ function findUnpacked() {
 }
 
 fs.mkdirSync(outDir, { recursive: true });
-fs.copyFileSync(
-  path.join(root, "desktop", "Install-Bobojon-Windows.cmd"),
+writeCrlfCmd(path.join(root, "desktop", "Install-Bobojon-Windows.cmd"), [
   path.join(outDir, "Install-Bobojon-Windows.cmd"),
-);
-fs.copyFileSync(
-  path.join(root, "desktop", "Install-Bobojon-POS.cmd"),
-  path.join(outDir, "Install-Bobojon-POS.cmd"),
-);
-fs.copyFileSync(
-  path.join(root, "desktop", "Install-Bobojon-Windows.cmd"),
+  path.join(outDir, "Bobojon-Laptop.cmd"),
   path.join(outDir, "Install-Bobojon.cmd"),
-);
+  path.join(root, "desktop", "Install-Bobojon-Windows.cmd"),
+  path.join(root, "desktop", "Install-Bobojon.cmd"),
+]);
+writeCrlfCmd(path.join(root, "desktop", "Install-Bobojon-POS.cmd"), [
+  path.join(outDir, "Install-Bobojon-POS.cmd"),
+  path.join(outDir, "Bobojon-POS.cmd"),
+  path.join(root, "desktop", "Install-Bobojon-POS.cmd"),
+]);
 
 const unpacked = findUnpacked();
 if (!unpacked) {
@@ -55,7 +62,7 @@ if (!unpacked) {
   process.exit(1);
 }
 
-function buildVariantZip({ mode, zipPath, cmdFile, readmeLines }) {
+function buildVariantZip({ mode, zipPath, cmdFile, cleanCmdName, readmeLines }) {
   const stageDir = path.join(release, `bobojon-${mode}-stage`);
   fs.rmSync(stageDir, { recursive: true, force: true });
   fs.mkdirSync(stageDir, { recursive: true });
@@ -65,7 +72,10 @@ function buildVariantZip({ mode, zipPath, cmdFile, readmeLines }) {
   fs.mkdirSync(resDir, { recursive: true });
   fs.writeFileSync(path.join(resDir, "app-mode.json"), JSON.stringify({ appMode: mode }, null, 2), "utf8");
 
-  fs.copyFileSync(path.join(root, "desktop", cmdFile), path.join(stageDir, cmdFile));
+  writeCrlfCmd(path.join(root, "desktop", cmdFile), [
+    path.join(stageDir, cmdFile),
+    path.join(stageDir, cleanCmdName),
+  ]);
   fs.writeFileSync(path.join(stageDir, "ПРОЧИТАЙ-МЕНЯ.txt"), readmeLines.join("\r\n"), "utf8");
 
   fs.rmSync(zipPath, { force: true });
@@ -86,11 +96,12 @@ buildVariantZip({
   mode: "laptop",
   zipPath: laptopZipPath,
   cmdFile: "Install-Bobojon-Windows.cmd",
+  cleanCmdName: "Bobojon-Laptop.cmd",
   readmeLines: [
     "Бобочон — Программа для Ноутбука владельца (Windows x64)",
     "========================================================",
     "",
-    "1) Запустите Install-Bobojon-Windows.cmd (или Bobojon.exe).",
+    "1) Запустите Bobojon.exe (или Bobojon-Laptop.cmd для создания ярлыка на Рабочем столе).",
     "2) Войдите под логином директора (director / 1234).",
     "3) Нажмите кнопку «Сделать сервером» в левом меню или в Настройках.",
     "4) Ноутбук автоматически сохранит все данные с Amvera и запустит скрытый фоновый сервер + интернет-туннель.",
@@ -104,11 +115,12 @@ buildVariantZip({
   mode: "monoblock",
   zipPath: posZipPath,
   cmdFile: "Install-Bobojon-POS.cmd",
+  cleanCmdName: "Bobojon-POS.cmd",
   readmeLines: [
     "Бобочон POS — Программа для кассового Моноблока (2 экрана, Windows x64)",
     "=======================================================================",
     "",
-    "1) Запустите Install-Bobojon-POS.cmd (или Bobojon.exe).",
+    "1) Запустите Bobojon.exe (или Bobojon-POS.cmd для создания ярлыка на Рабочем столе).",
     "2) Программа откроется на весь экран; второй экран покупателя откроется автоматически.",
     "3) Чтобы поменять экраны кассира и покупателя местами — нажмите F8 или кнопку «Поменять экраны (F8)».",
     "4) Моноблок автоматически подключается через интернет к серверу на ноутбуке владельца!",
