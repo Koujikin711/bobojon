@@ -3,7 +3,7 @@ import { liveQuery } from "dexie";
 import { db } from "../db";
 import type { Location, Partner, Product, ReceiptDoc } from "../types";
 import { useAuth } from "../context/AuthContext";
-import { createReceipt } from "../core/receipts";
+import { createReceipt, voidReceipt } from "../core/receipts";
 import { listPartners, upsertPartner } from "../core/debts";
 import { formatMoney } from "../core/money";
 import { NumberField } from "../components/NumberField";
@@ -82,6 +82,19 @@ export function ReceiptsPage() {
       setLines([]);
       setPaid("");
       setMsg(`Приход №${doc.number} на ${formatMoney(doc.totalCost)}`);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function remove(d: ReceiptDoc) {
+    if (!user) return;
+    const items = d.items.map((i) => `${i.name} (${i.qty})`).join(", ");
+    if (!window.confirm(`Удалить приход №${d.number}?\n${items}\n\nОстатки товаров вернутся назад${d.debtAmount > 0 ? ", долг поставщику уменьшится" : ""}.`)) return;
+    try {
+      await voidReceipt(d.id, user);
+      setSuppliers(await listPartners("supplier"));
+      setMsg(`Приход №${d.number} отменён, остатки вернулись`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
@@ -173,17 +186,25 @@ export function ReceiptsPage() {
         <h2>Последние приходы</h2>
         <table className="table">
           <thead>
-            <tr><th>№</th><th>Дата</th><th>Поставщик</th><th>Сумма</th><th>Долг</th><th>Кто</th></tr>
+            <tr><th>№</th><th>Дата</th><th>Товары</th><th>Поставщик</th><th>Сумма</th><th>Долг</th><th>Кто</th><th>Действие</th></tr>
           </thead>
           <tbody>
             {docs.map((d) => (
-              <tr key={d.id}>
+              <tr key={d.id} style={{ opacity: d.voided ? 0.5 : 1 }}>
                 <td>{d.number}</td>
                 <td>{new Date(d.createdAt).toLocaleString("ru-RU")}</td>
+                <td>{d.items.map((i) => `${i.name} (${i.qty})`).join(", ")}</td>
                 <td>{d.supplierName || "—"}</td>
                 <td>{formatMoney(d.totalCost)}</td>
                 <td>{formatMoney(d.debtAmount)}</td>
                 <td>{d.userName}</td>
+                <td>
+                  {d.voided ? (
+                    <span className="badge" title={d.voidedBy ? `Отменил: ${d.voidedBy}` : undefined}>Отменён</span>
+                  ) : (
+                    <button className="btn secondary" type="button" onClick={() => void remove(d)}>🗑 Удалить</button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

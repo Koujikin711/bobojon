@@ -562,7 +562,7 @@ function buildMergedZip(baseZipBuf, patchZipBuf, mode, cleanExeEntry = null) {
 }
 
 const SETUP_RELEASE_TAG = "v1.1.0";
-const SETUP_MARKER_VERSION = "v5";
+const SETUP_MARKER_VERSION = "v6";
 const SETUP_MIN_BYTES = 50_000_000;
 const setupDownloads = new Map();
 

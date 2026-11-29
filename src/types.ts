@@ -43,6 +43,7 @@ export interface Partner {
   note?: string;
   balance: number;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface SaleItem {
@@ -79,7 +80,7 @@ export interface Sale {
 
 export interface StockMove {
   id: string;
-  type: "receipt" | "transfer" | "sale" | "sale_void" | "inventory" | "writeoff" | "adjust";
+  type: "receipt" | "transfer" | "sale" | "sale_void" | "receipt_void" | "inventory" | "writeoff" | "adjust";
   productId: string;
   productName: string;
   from?: Location | null;
@@ -112,6 +113,10 @@ export interface ReceiptDoc {
   userName: string;
   note?: string;
   createdAt: number;
+  updatedAt?: number;
+  voided?: boolean;
+  voidedAt?: number;
+  voidedBy?: string;
 }
 
 export interface InventorySession {

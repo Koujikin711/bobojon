@@ -1,8 +1,89 @@
-import { db, uid } from "../db";
-import type { Location, ReceiptDoc, User } from "../types";
+import { db, touchRevisedAt, uid } from "../db";
+import type { DebtTx, Location, ReceiptDoc, User } from "../types";
 import { money } from "./money";
 import { applyStockDelta, logMove } from "./stock";
 import { addDebtTx } from "./debts";
+import { syncNow } from "./sync";
+
+/** Отмена прихода, сделанного по ошибке: остатки и долг поставщика откатываются, сам документ остаётся в истории с пометкой «Отменён». */
+export async function voidReceipt(receiptId: string, user: User): Promise<void> {
+  await db.transaction(
+    "rw",
+    [db.receipts, db.products, db.stockMoves, db.partners, db.debtTx, db.audit],
+    async () => {
+      const doc = await db.receipts.get(receiptId);
+      if (!doc || doc.voided) throw new Error("Приход уже отменён или не найден");
+      const now = Date.now();
+
+      for (const item of doc.items) {
+        const p = await db.products.get(item.productId);
+        if (!p) continue;
+        const next = { ...p };
+        if (item.location === "warehouse") next.qtyWarehouse = money(Math.max(0, next.qtyWarehouse - item.qty));
+        else next.qtyShop = money(Math.max(0, next.qtyShop - item.qty));
+        next.updatedAt = now;
+        await db.products.put(next);
+        await logMove({
+          type: "receipt_void",
+          productId: item.productId,
+          productName: item.name,
+          from: item.location,
+          to: null,
+          qty: item.qty,
+          costPrice: item.costPrice,
+          docId: doc.id,
+          userId: user.id,
+          userName: user.name,
+          note: `Отмена прихода №${doc.number}`,
+          createdAt: now,
+        });
+      }
+
+      if (doc.supplierId && doc.debtAmount > 0) {
+        const partner = await db.partners.get(doc.supplierId);
+        if (partner) {
+          const before = money(partner.balance);
+          const after = money(Math.max(0, before - doc.debtAmount));
+          partner.balance = after;
+          partner.updatedAt = now;
+          await db.partners.put(partner);
+          const tx: DebtTx = {
+            id: uid("debt"),
+            partnerId: partner.id,
+            partnerName: doc.supplierName || partner.name,
+            kind: "adjust",
+            amount: money(after - before),
+            relatedDocId: doc.id,
+            note: `Отмена прихода №${doc.number}`,
+            userId: user.id,
+            userName: user.name,
+            createdAt: now,
+          };
+          await db.debtTx.add(tx);
+        }
+      }
+
+      await db.receipts.put({
+        ...doc,
+        voided: true,
+        voidedAt: now,
+        voidedBy: user.name,
+        updatedAt: now,
+      });
+
+      await db.audit.add({
+        id: uid("audit"),
+        action: "receipt_void",
+        detail: `Приход №${doc.number} на ${doc.totalCost}`,
+        userId: user.id,
+        userName: user.name,
+        createdAt: now,
+      });
+    },
+  );
+  await touchRevisedAt();
+  void syncNow(true);
+}
 
 export async function createReceipt(input: {
   items: Array<{
