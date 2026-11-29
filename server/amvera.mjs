@@ -678,6 +678,52 @@ async function serveStatic(req, reqPath, res) {
   if (rel === "/" || rel === "") rel = "/index.html";
 
   // Короткие прямые ссылки (не обрезаются в WhatsApp/Telegram через "...") и ZIP-обёртки для .cmd (не блокируются SmartScreen в Edge):
+  // Самораспаковывающиеся NSIS-установщики (один .exe со всеми файлами внутри) лежат в /data/downloads.
+  // Если они загружены — /nb.exe, /pos.exe и /nb.zip, /pos.zip (в ZIP ровно один .exe) работают даже
+  // при двойном клике внутри нераспакованного ZIP в проводнике Windows.
+  const SETUP_KIND =
+    rel === "/nb.exe" || rel === "/nb-setup.exe" || rel === "/laptop.exe" || rel === "/downloads/Bobojon-Laptop-Setup.exe"
+      ? { exe: "Bobojon-Laptop-Setup.exe", zip: false }
+      : rel === "/pos.exe" || rel === "/pos-setup.exe" || rel === "/monoblock.exe" || rel === "/downloads/Bobojon-POS-Setup.exe"
+        ? { exe: "Bobojon-POS-Setup.exe", zip: false }
+        : rel === "/nb.zip" || rel === "/laptop.zip" || rel === "/nb-setup.zip" || rel === "/downloads/Bobojon-Laptop-Setup.zip"
+          ? { exe: "Bobojon-Laptop-Setup.exe", zip: true }
+          : rel === "/pos.zip" || rel === "/monoblock.zip" || rel === "/pos-setup.zip" || rel === "/downloads/Bobojon-POS-Setup.zip"
+            ? { exe: "Bobojon-POS-Setup.exe", zip: true }
+            : null;
+  if (SETUP_KIND) {
+    const exePath = path.join(DATA_DOWNLOADS, SETUP_KIND.exe);
+    const st = await fs.stat(exePath).catch(() => null);
+    if (st && st.isFile() && st.size > 10_000_000) {
+      let filePath = exePath;
+      let outName = SETUP_KIND.exe;
+      let outSize = st.size;
+      let ctype = "application/vnd.microsoft.portable-executable";
+      if (SETUP_KIND.zip) {
+        outName = SETUP_KIND.exe.replace(/\.exe$/, ".zip");
+        filePath = path.join(DATA_DOWNLOADS, `.cache-${outName}`);
+        const zst = await fs.stat(filePath).catch(() => null);
+        if (!zst || zst.mtimeMs < st.mtimeMs || zst.size < 1000) {
+          const exeBuf = await fs.readFile(exePath);
+          const zipBuf = makeZipFromEntries([makeStoredEntry(SETUP_KIND.exe, exeBuf)]);
+          await fs.writeFile(filePath, zipBuf);
+        }
+        outSize = (await fs.stat(filePath)).size;
+        ctype = "application/zip";
+      }
+      res.writeHead(200, {
+        ...CORS_HEADERS,
+        "Content-Type": ctype,
+        "Content-Length": String(outSize),
+        "Content-Disposition": `attachment; filename="${outName}"`,
+        "Cache-Control": "no-store",
+      });
+      if (req.method === "HEAD") res.end();
+      else fssync.createReadStream(filePath).pipe(res);
+      return;
+    }
+  }
+
   if (rel === "/nb.zip" || rel === "/laptop.zip") {
     rel = "/downloads/Bobojon-Windows-Laptop-win64.zip";
   } else if (rel === "/pos.zip" || rel === "/monoblock.zip") {
