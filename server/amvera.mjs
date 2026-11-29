@@ -597,19 +597,6 @@ async function serveStatic(req, reqPath, res) {
         /* try next */
       }
     }
-    if (
-      fname === "Bobojon-POS-Terminal-win64.zip" ||
-      fname === "Bobojon-Windows-Laptop-win64.zip" ||
-      fname === "Bobojon.apk"
-    ) {
-      res.writeHead(302, {
-        ...CORS_HEADERS,
-        "Cache-Control": "no-store",
-        Location: `${GITHUB_RELEASE_BASE}/${fname}`,
-      });
-      res.end();
-      return;
-    }
   }
 
   const filePath = path.normalize(path.join(DIST, rel));

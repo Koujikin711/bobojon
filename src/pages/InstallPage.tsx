@@ -12,13 +12,12 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const AMVERA_ORIGIN = "https://bobojon-koujikin.mia0.amvera.tech";
-const GH_RELEASE_V110 = "https://github.com/Koujikin711/bobojon/releases/download/v1.1.0";
 
-const LAPTOP_ZIP_HREF = `${GH_RELEASE_V110}/Bobojon-Windows-Laptop-win64.zip`;
+const LAPTOP_ZIP_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-Windows-Laptop-win64.zip`;
 const LAPTOP_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-Laptop.cmd`;
-const MONOBLOCK_ZIP_HREF = `${GH_RELEASE_V110}/Bobojon-POS-Terminal-win64.zip`;
+const MONOBLOCK_ZIP_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-POS-Terminal-win64.zip`;
 const MONOBLOCK_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-POS.cmd`;
-const ANDROID_APK_HREF = `${GH_RELEASE_V110}/Bobojon.apk`;
+const ANDROID_APK_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon.apk`;
 
 function triggerCmdBlobDownload(content: string, filename: string, fallbackUrl: string) {
   try {

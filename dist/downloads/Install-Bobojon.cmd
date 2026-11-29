@@ -8,8 +8,6 @@ set "BASE_DIR=%PUBLIC%"
 if "%BASE_DIR%"=="" set "BASE_DIR=%LOCALAPPDATA%\Programs"
 set "TARGET=%BASE_DIR%\Bobojon"
 set "EXE=%TARGET%\Bobojon.exe"
-set "GH_URL_V110=https://github.com/Koujikin711/bobojon/releases/download/v1.1.0/Bobojon-Windows-Laptop-win64.zip"
-set "GH_URL_V100=https://github.com/Koujikin711/bobojon/releases/download/v1.0.0/Bobojon-POS-Terminal-win64.zip"
 set "ZIP_URL=https://bobojon-koujikin.mia0.amvera.tech/downloads/Bobojon-Windows-Laptop-win64.zip"
 set "PATCH_URL=https://bobojon-koujikin.mia0.amvera.tech/downloads/Bobojon-App-Update.zip"
 set "TMP_ZIP=%BASE_DIR%\Bobojon-Windows-Laptop-win64.zip"
@@ -87,24 +85,18 @@ if exist "%TMP_ZIP%" goto :extract_zip
 goto :download_zip
 
 :download_zip
-echo [1/3] Скачивание программы Бобочон для Ноутбука владельца...
+echo [1/3] Скачивание программы Бобочон для Ноутбука владельца с сервера Amvera...
 echo Пожалуйста, подождите 10-30 секунд, идёт загрузка...
 del /f /q "%TMP_ZIP%" >nul 2>&1
 
 where curl.exe >nul 2>&1
 if errorlevel 1 goto :download_ps
 
-curl.exe -fL --retry 2 --connect-timeout 10 -o "%TMP_ZIP%" "%GH_URL_V110%"
-if exist "%TMP_ZIP%" goto :extract_zip
-
-curl.exe -fL --retry 2 --connect-timeout 10 -o "%TMP_ZIP%" "%GH_URL_V100%"
-if exist "%TMP_ZIP%" goto :extract_zip
-
-curl.exe -fL --retry 2 --connect-timeout 10 -o "%TMP_ZIP%" "%ZIP_URL%"
+curl.exe -fL --retry 3 --connect-timeout 15 -o "%TMP_ZIP%" "%ZIP_URL%"
 if exist "%TMP_ZIP%" goto :extract_zip
 
 :download_ps
-powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; try { Invoke-WebRequest -Uri '%GH_URL_V110%' -OutFile '%TMP_ZIP%' -UseBasicParsing } catch { try { Invoke-WebRequest -Uri '%GH_URL_V100%' -OutFile '%TMP_ZIP%' -UseBasicParsing } catch { Invoke-WebRequest -Uri '%ZIP_URL%' -OutFile '%TMP_ZIP%' -UseBasicParsing } }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '%ZIP_URL%' -OutFile '%TMP_ZIP%' -UseBasicParsing"
 
 :extract_zip
 if not exist "%TMP_ZIP%" goto :err_download
