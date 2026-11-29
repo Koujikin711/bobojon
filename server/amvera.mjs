@@ -624,6 +624,30 @@ async function ensurePatchedWindowsZipsOnDisk() {
   return zipBuildPromise;
 }
 
+function makeZipFromEntries(entries) {
+  const localChunks = [];
+  const cdChunks = [];
+  let offset = 0;
+  for (const e of entries) {
+    const cd = Buffer.from(e.cdRecord);
+    cd.writeUInt32LE(offset, 42);
+    localChunks.push(e.localSlice);
+    cdChunks.push(cd);
+    offset += e.localSlice.length;
+  }
+  const cdBuf = Buffer.concat(cdChunks);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...localChunks, cdBuf, eocd]);
+}
+
 async function serveStatic(req, reqPath, res) {
   let rel = decodeURIComponent(reqPath.split("?")[0]);
   if (rel === "/install") {
@@ -653,14 +677,64 @@ async function serveStatic(req, reqPath, res) {
   }
   if (rel === "/" || rel === "") rel = "/index.html";
 
+  // Короткие прямые ссылки (не обрезаются в WhatsApp/Telegram через "...") и ZIP-обёртки для .cmd (не блокируются SmartScreen в Edge):
+  if (rel === "/nb.zip" || rel === "/laptop.zip") {
+    rel = "/downloads/Bobojon-Windows-Laptop-win64.zip";
+  } else if (rel === "/pos.zip" || rel === "/monoblock.zip") {
+    rel = "/downloads/Bobojon-POS-Terminal-win64.zip";
+  } else if (rel === "/nb-setup.zip" || rel === "/downloads/Bobojon-Laptop-Setup.zip") {
+    const cmdPath = path.join(DIST, "downloads", "Bobojon-Laptop.cmd");
+    const cmdBuf = await fs.readFile(cmdPath);
+    const zipBuf = makeZipFromEntries([
+      makeStoredEntry("Start-Bobojon-Laptop.cmd", cmdBuf),
+      makeStoredEntry("Bobojon-Laptop.cmd", cmdBuf),
+    ]);
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      "Content-Type": "application/zip",
+      "Content-Length": String(zipBuf.length),
+      "Content-Disposition": 'attachment; filename="Bobojon-Laptop-Setup.zip"',
+      "Cache-Control": "no-store",
+    });
+    res.end(req.method === "HEAD" ? undefined : zipBuf);
+    return;
+  } else if (rel === "/pos-setup.zip" || rel === "/downloads/Bobojon-POS-Setup.zip") {
+    const cmdPath = path.join(DIST, "downloads", "Bobojon-POS.cmd");
+    const cmdBuf = await fs.readFile(cmdPath);
+    const zipBuf = makeZipFromEntries([
+      makeStoredEntry("Start-Bobojon-POS.cmd", cmdBuf),
+      makeStoredEntry("Bobojon-POS.cmd", cmdBuf),
+    ]);
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      "Content-Type": "application/zip",
+      "Content-Length": String(zipBuf.length),
+      "Content-Disposition": 'attachment; filename="Bobojon-POS-Setup.zip"',
+      "Cache-Control": "no-store",
+    });
+    res.end(req.method === "HEAD" ? undefined : zipBuf);
+    return;
+  } else if (rel === "/app.apk" || rel === "/bobojon.apk") {
+    rel = "/downloads/Bobojon.apk";
+  }
+
   if (rel.startsWith("/downloads/")) {
     const rawName = path.basename(rel);
+    const lowRaw = rawName.toLowerCase();
     const fname =
-      rawName === "Bobojon-Windows.zip" || rawName === "Bobojon.exe" || rawName === "Bobojon-Windows.exe" || rawName === "Bobojon-Laptop.exe"
+      rawName === "Bobojon-Windows.zip" ||
+      rawName === "Bobojon.exe" ||
+      rawName === "Bobojon-Windows.exe" ||
+      rawName === "Bobojon-Laptop.exe" ||
+      (lowRaw.includes("aptop") && lowRaw.endsWith(".zip"))
         ? "Bobojon-Windows-Laptop-win64.zip"
-        : rawName === "Bobojon-POS.exe"
+        : rawName === "Bobojon-POS.exe" || (lowRaw.includes("minal") && lowRaw.endsWith(".zip"))
           ? "Bobojon-POS-Terminal-win64.zip"
-          : rawName;
+          : lowRaw.includes("aptop") && lowRaw.endsWith(".cmd")
+            ? "Bobojon-Laptop.cmd"
+            : lowRaw.includes("pos") && lowRaw.endsWith(".cmd")
+              ? "Bobojon-POS.cmd"
+              : rawName;
     if (fname === "Bobojon-Windows-Laptop-win64.zip" || fname === "Bobojon-POS-Terminal-win64.zip") {
       await ensurePatchedWindowsZipsOnDisk();
     }

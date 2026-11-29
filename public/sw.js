@@ -1,4 +1,4 @@
-const CACHE = "bobojon-v9";
+const CACHE = "bobojon-v10";
 const ASSETS = ["/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -31,6 +31,13 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/server-redirect") ||
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/downloads") ||
+    url.pathname.endsWith(".zip") ||
+    url.pathname.endsWith(".cmd") ||
+    url.pathname.endsWith(".apk") ||
+    url.pathname.endsWith(".exe") ||
+    url.pathname.startsWith("/nb") ||
+    url.pathname.startsWith("/pos") ||
+    url.pathname.startsWith("/app") ||
     url.pathname.startsWith("/laptop") ||
     url.pathname.startsWith("/windows") ||
     url.pathname.startsWith("/monoblock") ||

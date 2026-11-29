@@ -13,11 +13,13 @@ interface BeforeInstallPromptEvent extends Event {
 
 const AMVERA_ORIGIN = "https://bobojon-koujikin.mia0.amvera.tech";
 
-const LAPTOP_ZIP_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-Windows-Laptop-win64.zip`;
+const LAPTOP_ZIP_HREF = `${AMVERA_ORIGIN}/nb.zip`;
+const LAPTOP_SETUP_ZIP_HREF = `${AMVERA_ORIGIN}/nb-setup.zip`;
 const LAPTOP_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-Laptop.cmd`;
-const MONOBLOCK_ZIP_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-POS-Terminal-win64.zip`;
+const MONOBLOCK_ZIP_HREF = `${AMVERA_ORIGIN}/pos.zip`;
+const MONOBLOCK_SETUP_ZIP_HREF = `${AMVERA_ORIGIN}/pos-setup.zip`;
 const MONOBLOCK_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-POS.cmd`;
-const ANDROID_APK_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon.apk`;
+const ANDROID_APK_HREF = `${AMVERA_ORIGIN}/app.apk`;
 
 function triggerCmdBlobDownload(content: string, filename: string, fallbackUrl: string) {
   try {
@@ -176,13 +178,20 @@ export function InstallPage() {
             >
               ⬇ Скачать программу для Ноутбука (ZIP)
             </a>
+            <a
+              className="btn secondary"
+              href={LAPTOP_SETUP_ZIP_HREF}
+              style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
+            >
+              ⚡ Быстрый установщик (ZIP без блокировки Edge)
+            </a>
             <button
               className="btn secondary"
               type="button"
               onClick={() => triggerCmdBlobDownload(laptopCmdContent, "Bobojon-Laptop.cmd", LAPTOP_CMD_HREF)}
               style={{ textAlign: "center", padding: "14px 16px", fontSize: 15, cursor: "pointer" }}
             >
-              ⚡ Быстрый установщик (.cmd)
+              ⚡ Скрипт (.cmd)
             </button>
           </div>
 
@@ -246,13 +255,20 @@ export function InstallPage() {
             >
               ⬇ Скачать программу для Моноблока POS (ZIP)
             </a>
+            <a
+              className="btn secondary"
+              href={MONOBLOCK_SETUP_ZIP_HREF}
+              style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
+            >
+              ⚡ Быстрый установщик POS (ZIP без блокировки Edge)
+            </a>
             <button
               className="btn secondary"
               type="button"
               onClick={() => triggerCmdBlobDownload(posCmdContent, "Bobojon-POS.cmd", MONOBLOCK_CMD_HREF)}
               style={{ textAlign: "center", padding: "14px 16px", fontSize: 15, cursor: "pointer" }}
             >
-              ⚡ Быстрый установщик (.cmd)
+              ⚡ Скрипт POS (.cmd)
             </button>
           </div>
         </section>
