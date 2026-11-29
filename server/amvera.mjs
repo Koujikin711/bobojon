@@ -345,9 +345,18 @@ function parseZipEntries(buf) {
     const lNameLen = buf.readUInt16LE(localOffset + 26);
     const lExtraLen = buf.readUInt16LE(localOffset + 28);
     const localHeaderAndDataLen = 30 + lNameLen + lExtraLen + compSize;
-    const localSlice = buf.subarray(localOffset, localOffset + localHeaderAndDataLen);
+    const localSlice = Buffer.from(buf.subarray(localOffset, localOffset + localHeaderAndDataLen));
 
-    entries.push({ name, cdRecord, localSlice });
+    // Normalize Windows backslashes (\) to ZIP standard forward slashes (/) in both headers
+    for (let i = 46; i < 46 + nameLen; i++) {
+      if (cdRecord[i] === 0x5c) cdRecord[i] = 0x2f;
+    }
+    for (let i = 30; i < 30 + lNameLen; i++) {
+      if (localSlice[i] === 0x5c) localSlice[i] = 0x2f;
+    }
+    const normName = name.replace(/\\/g, "/");
+
+    entries.push({ name: normName, cdRecord, localSlice });
     pos += cdRecordLen;
   }
   return entries;
@@ -404,15 +413,18 @@ function buildMergedZip(baseZipBuf, patchZipBuf, mode) {
 
   const kept = [];
   for (const e of baseEntries) {
+    const norm = e.name.replace(/\\/g, "/");
+    const low = norm.toLowerCase();
     if (
-      e.name === "resources/app.asar" ||
-      e.name.startsWith("resources/app/") ||
-      e.name.startsWith("resources/dist/") ||
-      e.name.startsWith("resources/server/") ||
-      e.name === "resources/bobojon-mode.json" ||
-      e.name === "resources/app-mode.json" ||
-      e.name.endsWith(".cmd") ||
-      patchNames.has(e.name)
+      low === "resources/app.asar" ||
+      (low.endsWith("/app.asar") && !low.endsWith("default_app.asar")) ||
+      low.startsWith("resources/app/") ||
+      low.startsWith("resources/dist/") ||
+      low.startsWith("resources/server/") ||
+      low.endsWith("bobojon-mode.json") ||
+      low.endsWith("app-mode.json") ||
+      low.endsWith(".cmd") ||
+      patchNames.has(norm)
     ) {
       continue;
     }
@@ -481,8 +493,8 @@ async function ensurePatchedWindowsZipsOnDisk() {
       const patchPath = path.join(DATA_DOWNLOADS, "Bobojon-App-Update.zip");
       if (!fssync.existsSync(patchPath)) return { ok: false, reason: "no Bobojon-App-Update.zip" };
       const patchBuf = await fs.readFile(patchPath);
-      const crc = String(zlib.crc32(patchBuf) >>> 0);
-      const crcFile = path.join(DATA_DOWNLOADS, ".patch-crc");
+      const crc = `v2-${zlib.crc32(patchBuf) >>> 0}`;
+      const crcFile = path.join(DATA_DOWNLOADS, ".patch-crc-v2");
       const laptopZip = path.join(DATA_DOWNLOADS, "Bobojon-Windows-Laptop-win64.zip");
       const posZip = path.join(DATA_DOWNLOADS, "Bobojon-POS-Terminal-win64.zip");
       const winZip = path.join(DATA_DOWNLOADS, "Bobojon-Windows.zip");
