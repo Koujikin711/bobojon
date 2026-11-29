@@ -8,10 +8,12 @@ set "BASE_DIR=%PUBLIC%"
 if "%BASE_DIR%"=="" set "BASE_DIR=%LOCALAPPDATA%\Programs"
 set "TARGET=%BASE_DIR%\BobojonPOS"
 set "EXE=%TARGET%\Bobojon.exe"
-set "GH_URL=https://github.com/Koujikin711/bobojon/releases/download/v1.2.0/Bobojon-POS-Terminal-win64.zip"
-set "GH_URL_FALLBACK=https://github.com/Koujikin711/bobojon/releases/download/v1.1.0/Bobojon-POS-Terminal-win64.zip"
+set "GH_URL_V110=https://github.com/Koujikin711/bobojon/releases/download/v1.1.0/Bobojon-POS-Terminal-win64.zip"
+set "GH_URL_V100=https://github.com/Koujikin711/bobojon/releases/download/v1.0.0/Bobojon-POS-Terminal-win64.zip"
 set "ZIP_URL=https://bobojon-koujikin.mia0.amvera.tech/downloads/Bobojon-POS-Terminal-win64.zip"
+set "PATCH_URL=https://bobojon-koujikin.mia0.amvera.tech/downloads/Bobojon-App-Update.zip"
 set "TMP_ZIP=%BASE_DIR%\Bobojon-POS-Terminal-win64.zip"
+set "TMP_PATCH=%BASE_DIR%\Bobojon-App-Update.zip"
 
 echo.
 echo ====================================================================
@@ -19,70 +21,60 @@ echo   Бобочон POS — запуск и установка програм�
 echo ====================================================================
 echo.
 
-if exist "%SRC%Bobojon.exe" if exist "%SRC%icudtl.dat" goto :run_in_place
-if exist "%SRC%Bobojon-win32-x64\Bobojon.exe" if exist "%SRC%Bobojon-win32-x64\icudtl.dat" goto :copy_sub1
-if exist "%SRC%win-unpacked\Bobojon.exe" if exist "%SRC%win-unpacked\icudtl.dat" goto :copy_sub2
-
+taskkill /F /IM "Bobojon.exe" >nul 2>&1
 if not exist "%TARGET%" mkdir "%TARGET%"
-if exist "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64.zip" goto :use_local_downloads_zip
+
+if exist "%EXE%" if exist "%TARGET%\icudtl.dat" goto :apply_patch
+if exist "%SRC%Bobojon.exe" if exist "%SRC%icudtl.dat" goto :copy_from_src
+if exist "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64\Bobojon.exe" if exist "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64\icudtl.dat" goto :copy_from_dl1
+if exist "%LOCALAPPDATA%\Programs\BobojonPOS\Bobojon.exe" if exist "%LOCALAPPDATA%\Programs\BobojonPOS\icudtl.dat" goto :copy_from_localapp
+if exist "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64.zip" goto :use_dl_zip1
 goto :download_zip
 
-:run_in_place
-if not exist "%SRC%resources" mkdir "%SRC%resources"
-> "%SRC%resources\app-mode.json" echo {"appMode":"monoblock"}
-echo Включаем расширенный режим двух экранов Windows (Extend)...
-start "" /B "%SystemRoot%\System32\DisplaySwitch.exe" /extend >nul 2>&1
-echo Запускаем Бобочон POS (Моноблок)...
-start "" "%SRC%Bobojon.exe" --monoblock
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $t = '%SRC%'; $e = '%SRC%Bobojon.exe'; $dirs = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')); foreach ($d in $dirs) { try { if ($d -and (Test-Path $d)) { $lnk = $ws.CreateShortcut((Join-Path $d 'Бобочон POS.lnk')); $lnk.TargetPath = $e; $lnk.Arguments = '--monoblock'; $lnk.WorkingDirectory = $t; $lnk.IconLocation = $e + ',0'; $lnk.Save() } } catch {} }" >nul 2>&1
-exit /b 0
+:copy_from_src
+echo Подготовка файлов программы из текущей папки...
+robocopy "%SRC%." "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
+goto :apply_patch
 
-:copy_sub1
-taskkill /F /IM "Bobojon.exe" >nul 2>&1
-if not exist "%TARGET%" mkdir "%TARGET%"
-echo Копирование файлов программы в "%TARGET%" ...
-robocopy "%SRC%Bobojon-win32-x64" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
-goto :check_installed
+:copy_from_dl1
+echo Найдена скачанная папка в Загрузках, копируем в "%TARGET%"...
+robocopy "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
+goto :apply_patch
 
-:copy_sub2
-taskkill /F /IM "Bobojon.exe" >nul 2>&1
-if not exist "%TARGET%" mkdir "%TARGET%"
-echo Копирование файлов программы в "%TARGET%" ...
-robocopy "%SRC%win-unpacked" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
-goto :check_installed
+:copy_from_localapp
+robocopy "%LOCALAPPDATA%\Programs\BobojonPOS" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
+goto :apply_patch
 
-:use_local_downloads_zip
-taskkill /F /IM "Bobojon.exe" >nul 2>&1
+:use_dl_zip1
+echo Найден архив в Загрузках, распаковываем...
 copy /y "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64.zip" "%TMP_ZIP%" >nul 2>&1
 if exist "%TMP_ZIP%" goto :extract_zip
 goto :download_zip
 
 :download_zip
-taskkill /F /IM "Bobojon.exe" >nul 2>&1
-echo [1/3] Скачивание программы Бобочон POS для Моноблока (~85 МБ)...
+echo [1/3] Скачивание программы Бобочон POS для Моноблока...
 echo Пожалуйста, подождите 10-30 секунд, идёт загрузка...
 del /f /q "%TMP_ZIP%" >nul 2>&1
 
 where curl.exe >nul 2>&1
 if errorlevel 1 goto :download_ps
 
-curl.exe -fL --retry 3 --connect-timeout 15 -o "%TMP_ZIP%" "%GH_URL%"
+curl.exe -fL --retry 2 --connect-timeout 10 -o "%TMP_ZIP%" "%GH_URL_V110%"
 if exist "%TMP_ZIP%" goto :extract_zip
 
-curl.exe -fL --retry 3 --connect-timeout 15 -o "%TMP_ZIP%" "%GH_URL_FALLBACK%"
+curl.exe -fL --retry 2 --connect-timeout 10 -o "%TMP_ZIP%" "%GH_URL_V100%"
 if exist "%TMP_ZIP%" goto :extract_zip
 
-curl.exe -fL --retry 3 --connect-timeout 15 -o "%TMP_ZIP%" "%ZIP_URL%"
+curl.exe -fL --retry 2 --connect-timeout 10 -o "%TMP_ZIP%" "%ZIP_URL%"
 if exist "%TMP_ZIP%" goto :extract_zip
 
 :download_ps
-powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; try { Invoke-WebRequest -Uri '%GH_URL%' -OutFile '%TMP_ZIP%' -UseBasicParsing } catch { try { Invoke-WebRequest -Uri '%GH_URL_FALLBACK%' -OutFile '%TMP_ZIP%' -UseBasicParsing } catch { Invoke-WebRequest -Uri '%ZIP_URL%' -OutFile '%TMP_ZIP%' -UseBasicParsing } }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; try { Invoke-WebRequest -Uri '%GH_URL_V110%' -OutFile '%TMP_ZIP%' -UseBasicParsing } catch { try { Invoke-WebRequest -Uri '%GH_URL_V100%' -OutFile '%TMP_ZIP%' -UseBasicParsing } catch { Invoke-WebRequest -Uri '%ZIP_URL%' -OutFile '%TMP_ZIP%' -UseBasicParsing } }"
 
 :extract_zip
 if not exist "%TMP_ZIP%" goto :err_download
 
-echo.
-echo [2/3] Распаковка файлов программы в "%TARGET%" ...
+echo [2/3] Распаковка программы в "%TARGET%" ...
 where tar.exe >nul 2>&1
 if errorlevel 1 goto :extract_ps
 
@@ -97,13 +89,37 @@ del /f /q "%TMP_ZIP%" >nul 2>&1
 if exist "%TARGET%\Bobojon-win32-x64\Bobojon.exe" robocopy "%TARGET%\Bobojon-win32-x64" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
 if not exist "%EXE%" goto :err_install
 
+:apply_patch
+if not exist "%TARGET%\resources" mkdir "%TARGET%\resources"
+del /f /q "%TMP_PATCH%" >nul 2>&1
+where curl.exe >nul 2>&1
+if errorlevel 1 goto :patch_ps
+curl.exe -fsSL --connect-timeout 8 -o "%TMP_PATCH%" "%PATCH_URL%"
+goto :extract_patch
+
+:patch_ps
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; try { Invoke-WebRequest -Uri '%PATCH_URL%' -OutFile '%TMP_PATCH%' -UseBasicParsing } catch {}"
+
+:extract_patch
+if not exist "%TMP_PATCH%" goto :configure_and_run
+del /f /q "%TARGET%\resources\app.asar" >nul 2>&1
+where tar.exe >nul 2>&1
+if errorlevel 1 goto :extract_patch_ps
+tar.exe -xf "%TMP_PATCH%" -C "%TARGET%\resources" >nul 2>&1
+del /f /q "%TMP_PATCH%" >nul 2>&1
+goto :configure_and_run
+
+:extract_patch_ps
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference = 'SilentlyContinue'; Expand-Archive -Path '%TMP_PATCH%' -DestinationPath '%TARGET%\resources' -Force" >nul 2>&1
+del /f /q "%TMP_PATCH%" >nul 2>&1
+
 :configure_and_run
 if not exist "%TARGET%\resources" mkdir "%TARGET%\resources"
 > "%TARGET%\resources\app-mode.json" echo {"appMode":"monoblock"}
+if exist "%TARGET%\resources\app\electron" > "%TARGET%\resources\app\electron\app-mode.json" echo {"appMode":"monoblock"}
 
 echo.
-echo [3/3] Включаем режим двух экранов Windows (Extend), запускаем Бобочон POS (Моноблок) и создаём ярлык...
-start "" /B "%SystemRoot%\System32\DisplaySwitch.exe" /extend >nul 2>&1
+echo [3/3] Открываем Бобочон POS (Моноблок) и создаём ярлык «Бобочон POS» на Рабочем столе...
 start "" "%EXE%" --monoblock
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $t = '%TARGET%'; $e = '%EXE%'; $dirs = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')); foreach ($d in $dirs) { try { if ($d -and (Test-Path $d)) { $lnk = $ws.CreateShortcut((Join-Path $d 'Бобочон POS.lnk')); $lnk.TargetPath = $e; $lnk.Arguments = '--monoblock'; $lnk.WorkingDirectory = $t; $lnk.IconLocation = $e + ',0'; $lnk.Save() } } catch {} }" >nul 2>&1

@@ -499,15 +499,16 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "PUT" && url.pathname.startsWith("/downloads/")) {
     const fname = path.basename(url.pathname).replace(/[^\w.\-]+/g, "_");
     const target = path.join(DATA_DOWNLOADS, fname);
+    const append = url.searchParams.get("append") === "1";
     await fs.mkdir(DATA_DOWNLOADS, { recursive: true });
     await new Promise((resolve, reject) => {
-      const ws = fssync.createWriteStream(target);
+      const ws = fssync.createWriteStream(target, { flags: append ? "a" : "w" });
       req.pipe(ws);
       ws.on("finish", resolve);
       ws.on("error", reject);
     });
     const st = await fs.stat(target);
-    await sendJson(req, res, 200, { ok: true, file: fname, size: st.size });
+    await sendJson(req, res, 200, { ok: true, file: fname, size: st.size, append });
     return;
   }
 
