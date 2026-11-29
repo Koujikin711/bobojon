@@ -89,8 +89,19 @@ select,
 textarea,
 .btn,
 .product-tile,
+.sidebar a,
 [role="button"] {
   touch-action: manipulation;
+  -webkit-user-drag: none;
+}
+
+button,
+.btn,
+.product-tile,
+.sidebar a,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .app-shell {

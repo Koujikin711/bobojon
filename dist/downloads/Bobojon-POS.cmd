@@ -21,7 +21,6 @@ echo.
 
 taskkill /F /IM "Bobojon.exe" >nul 2>&1
 if not exist "%TARGET%" mkdir "%TARGET%"
-start "" /B "%SystemRoot%\System32\DisplaySwitch.exe" /extend >nul 2>&1
 
 if exist "%EXE%" if exist "%TARGET%\icudtl.dat" goto :apply_patch
 if exist "%SRC%Bobojon.exe" if exist "%SRC%icudtl.dat" goto :copy_from_src
@@ -134,8 +133,7 @@ if not exist "%TARGET%\resources" mkdir "%TARGET%\resources"
 if exist "%TARGET%\resources\app\electron" > "%TARGET%\resources\app\electron\app-mode.json" echo {"appMode":"monoblock"}
 
 echo.
-echo [3/3] Включаем расширенный режим двух экранов Windows (Extend), открываем Бобочон POS и создаём ярлык...
-start "" /B "%SystemRoot%\System32\DisplaySwitch.exe" /extend >nul 2>&1
+echo [3/3] Открываем Бобочон POS (Моноблок) и создаём ярлык...
 start "" "%EXE%" --monoblock
 goto :create_shortcuts
 

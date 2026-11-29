@@ -55,6 +55,7 @@ try {
   app.commandLine.appendSwitch("touch-events", "enabled");
   app.commandLine.appendSwitch("enable-touch-drag-drop");
   app.commandLine.appendSwitch("disable-pinch");
+  app.commandLine.appendSwitch("disable-features", "RendererCodeIntegrity,CalculateNativeWinOcclusion");
 } catch {
   /* ignore */
 }
@@ -528,12 +529,6 @@ async function loadTargetInWindow(win, hashRoute = "", isCustomer = false) {
 async function ensureCustomerWindow(forceWindowed = false) {
   let { customerDisplay } = resolveDisplays();
 
-  if (!customerDisplay && IS_MONOBLOCK && process.platform === "win32") {
-    ensureWindowsExtendedDisplays();
-    await new Promise((r) => setTimeout(r, 1500));
-    ({ customerDisplay } = resolveDisplays());
-  }
-
   if (customerWin && !customerWin.isDestroyed()) {
     if (customerDisplay) {
       placeOnDisplay(customerWin, customerDisplay, { fullscreen: true });
@@ -811,9 +806,6 @@ function registerIpc() {
 
 async function createWindow() {
   if (IS_MONOBLOCK) {
-    if (process.platform === "win32" && screen.getAllDisplays().length < 2) {
-      ensureWindowsExtendedDisplays();
-    }
     const { cashierDisplay, customerDisplay } = resolveDisplays();
     const b = cashierDisplay.bounds;
 
@@ -841,12 +833,6 @@ async function createWindow() {
 
     if (customerDisplay) {
       await ensureCustomerWindow(false);
-    } else if (process.platform === "win32") {
-      setTimeout(() => {
-        if (cashierWin && !cashierWin.isDestroyed()) {
-          applyDisplaysLayout();
-        }
-      }, 1500);
     }
   } else {
     // Режим ноутбука владельца Windows (стандартное окно)
