@@ -11,17 +11,23 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const AMVERA_ORIGIN = "https://bobojon-koujikin.mia0.amvera.tech";
+const DOWNLOAD_ORIGIN =
+  typeof window !== "undefined" &&
+  (window.location.protocol === "http:" || window.location.protocol === "https:") &&
+  !window.location.hostname.startsWith("127.") &&
+  window.location.hostname !== "localhost"
+    ? window.location.origin
+    : "https://bobojon-koujikin.mia0.amvera.tech";
 
-const LAPTOP_SETUP_EXE_HREF = `${AMVERA_ORIGIN}/nb-setup.exe`;
-const LAPTOP_ZIP_HREF = `${AMVERA_ORIGIN}/nb.zip`;
-const LAPTOP_SETUP_ZIP_HREF = `${AMVERA_ORIGIN}/nb-setup.zip`;
-const LAPTOP_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-Laptop.cmd`;
-const MONOBLOCK_SETUP_EXE_HREF = `${AMVERA_ORIGIN}/pos-setup.exe`;
-const MONOBLOCK_ZIP_HREF = `${AMVERA_ORIGIN}/pos.zip`;
-const MONOBLOCK_SETUP_ZIP_HREF = `${AMVERA_ORIGIN}/pos-setup.zip`;
-const MONOBLOCK_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-POS.cmd`;
-const ANDROID_APK_HREF = `${AMVERA_ORIGIN}/app.apk`;
+const LAPTOP_SETUP_EXE_HREF = `${DOWNLOAD_ORIGIN}/nb-setup.exe`;
+const LAPTOP_ZIP_HREF = `${DOWNLOAD_ORIGIN}/nb.zip`;
+const LAPTOP_SETUP_ZIP_HREF = `${DOWNLOAD_ORIGIN}/nb-setup.zip`;
+const LAPTOP_CMD_HREF = `${DOWNLOAD_ORIGIN}/downloads/Bobojon-Laptop.cmd`;
+const MONOBLOCK_SETUP_EXE_HREF = `${DOWNLOAD_ORIGIN}/pos-setup.exe`;
+const MONOBLOCK_ZIP_HREF = `${DOWNLOAD_ORIGIN}/pos.zip`;
+const MONOBLOCK_SETUP_ZIP_HREF = `${DOWNLOAD_ORIGIN}/pos-setup.zip`;
+const MONOBLOCK_CMD_HREF = `${DOWNLOAD_ORIGIN}/downloads/Bobojon-POS.cmd`;
+const ANDROID_APK_HREF = `${DOWNLOAD_ORIGIN}/app.apk`;
 
 function triggerCmdBlobDownload(content: string, filename: string, fallbackUrl: string) {
   try {

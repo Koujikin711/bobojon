@@ -346,30 +346,56 @@ async function serveStatic(req, reqPath, res) {
     return;
   }
   if (rel === "/" || rel === "") rel = "/index.html";
+  if (rel === "/app.apk" || rel === "/bobojon.apk" || rel === "/downloads/Bobojon.apk") {
+    rel = "/downloads/Bobojon.apk";
+  } else if (
+    rel === "/nb.exe" ||
+    rel === "/nb-setup.exe" ||
+    rel === "/nb.zip" ||
+    rel === "/nb-setup.zip" ||
+    rel === "/downloads/Bobojon-Laptop-Setup.exe" ||
+    rel === "/downloads/Bobojon-Windows-Laptop-win64.zip"
+  ) {
+    rel = "/downloads/Bobojon-Laptop-Setup.exe";
+  } else if (
+    rel === "/pos.exe" ||
+    rel === "/pos-setup.exe" ||
+    rel === "/pos.zip" ||
+    rel === "/pos-setup.zip" ||
+    rel === "/downloads/Bobojon-POS-Setup.exe" ||
+    rel === "/downloads/Bobojon-POS-Terminal-win64.zip"
+  ) {
+    rel = "/downloads/Bobojon-POS-Setup.exe";
+  }
   if (rel.startsWith("/downloads/")) {
     const fname = path.basename(rel);
-    const localCandidate = path.join(DIST, "downloads", fname);
-    try {
-      const st = await fs.stat(localCandidate);
-      if (st.isFile()) {
-        const ext = path.extname(fname).toLowerCase();
-        const data = await fs.readFile(localCandidate);
-        res.writeHead(200, {
-          ...CORS_HEADERS,
-          "Content-Type": MIME[ext] || "application/octet-stream",
-          "Content-Length": String(st.size),
-          "Content-Disposition": `attachment; filename="${fname}"`,
-          "Cache-Control": "no-cache",
-        });
-        res.end(data);
-        return;
+    const candidates = [
+      path.join(DATA_DIR, "downloads", fname),
+      path.join(DIST, "downloads", fname),
+      path.join(__dirname, "..", "public", "downloads", fname),
+    ];
+    for (const localCandidate of candidates) {
+      try {
+        const st = await fs.stat(localCandidate);
+        if (st.isFile() && st.size > 0) {
+          const ext = path.extname(fname).toLowerCase();
+          res.writeHead(200, {
+            ...CORS_HEADERS,
+            "Content-Type": MIME[ext] || "application/octet-stream",
+            "Content-Length": String(st.size),
+            "Content-Disposition": `attachment; filename="${fname}"`,
+            "Cache-Control": "no-cache",
+          });
+          fssync.createReadStream(localCandidate).pipe(res);
+          return;
+        }
+      } catch {
+        /* try next */
       }
-    } catch {
-      /* redirect to Amvera/GitHub release download */
     }
     res.writeHead(302, {
       ...CORS_HEADERS,
-      Location: `https://bobojon-koujikin.mia0.amvera.tech/downloads/${encodeURIComponent(fname)}`,
+      Location: `https://github.com/Koujikin711/bobojon/releases/download/v1.1.0/${encodeURIComponent(fname)}`,
     });
     res.end();
     return;
