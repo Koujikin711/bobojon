@@ -12,8 +12,10 @@ export interface User {
   name: string;
   role: Role;
   passwordHash: string;
+  plainPassword?: string;
   active: boolean;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface Product {
