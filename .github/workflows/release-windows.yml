@@ -1,0 +1,57 @@
+name: Build and Upload Windows Releases
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies and zip
+        run: |
+          sudo apt-get update && sudo apt-get install -y zip
+          npm install
+
+      - name: Build Windows packages (.zip, .cmd)
+        run: |
+          npm run desktop:win
+          cp -f public/downloads/Bobojon-Windows-Laptop-win64.zip public/downloads/Bobojon-Windows.zip
+          ls -lh public/downloads/
+
+      - name: Upload to GitHub Releases v1.1.0 and v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.1.0 \
+            public/downloads/Bobojon-Windows-Laptop-win64.zip \
+            public/downloads/Bobojon-Windows.zip \
+            public/downloads/Bobojon-POS-Terminal-win64.zip \
+            public/downloads/Bobojon-Laptop.cmd \
+            public/downloads/Bobojon-POS.cmd \
+            public/downloads/Install-Bobojon-Windows.cmd \
+            public/downloads/Install-Bobojon-POS.cmd \
+            public/downloads/Install-Bobojon.cmd \
+            public/downloads/Bobojon.apk \
+            --clobber
+          gh release upload v1.0.0 \
+            public/downloads/Bobojon-Windows-Laptop-win64.zip \
+            public/downloads/Bobojon-Windows.zip \
+            public/downloads/Bobojon-POS-Terminal-win64.zip \
+            public/downloads/Bobojon-Laptop.cmd \
+            public/downloads/Bobojon-POS.cmd \
+            public/downloads/Install-Bobojon-Windows.cmd \
+            public/downloads/Install-Bobojon-POS.cmd \
+            public/downloads/Install-Bobojon.cmd \
+            public/downloads/Bobojon.apk \
+            --clobber
