@@ -312,6 +312,223 @@ function sendJson(req, res, code, body) {
 }
 
 const GITHUB_RELEASE_BASE = "https://github.com/Koujikin711/bobojon/releases/download/v1.1.0";
+const GITHUB_BASE_RUNTIME_ZIP_URL =
+  "https://github.com/Koujikin711/bobojon/releases/download/v1.0.0/Bobojon-POS-Terminal-win64.zip";
+
+function parseZipEntries(buf) {
+  let eocdPos = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocdPos = i;
+      break;
+    }
+  }
+  if (eocdPos < 0) throw new Error("EOCD not found");
+  const totalEntries = buf.readUInt16LE(eocdPos + 10);
+  const cdSize = buf.readUInt32LE(eocdPos + 12);
+  const cdOffset = buf.readUInt32LE(eocdPos + 16);
+
+  const entries = [];
+  let pos = cdOffset;
+  const cdEnd = cdOffset + cdSize;
+  while (pos < cdEnd && entries.length < totalEntries) {
+    if (buf.readUInt32LE(pos) !== 0x02014b50) break;
+    const compSize = buf.readUInt32LE(pos + 20);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const localOffset = buf.readUInt32LE(pos + 42);
+    const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+    const cdRecordLen = 46 + nameLen + extraLen + commentLen;
+    const cdRecord = Buffer.from(buf.subarray(pos, pos + cdRecordLen));
+
+    const lNameLen = buf.readUInt16LE(localOffset + 26);
+    const lExtraLen = buf.readUInt16LE(localOffset + 28);
+    const localHeaderAndDataLen = 30 + lNameLen + lExtraLen + compSize;
+    const localSlice = buf.subarray(localOffset, localOffset + localHeaderAndDataLen);
+
+    entries.push({ name, cdRecord, localSlice });
+    pos += cdRecordLen;
+  }
+  return entries;
+}
+
+function makeStoredEntry(name, contentBuf) {
+  const nameBuf = Buffer.from(name, "utf8");
+  const crc = zlib.crc32(contentBuf) >>> 0;
+  const size = contentBuf.length;
+
+  const localHeader = Buffer.alloc(30 + nameBuf.length);
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(0, 6);
+  localHeader.writeUInt16LE(0, 8);
+  localHeader.writeUInt16LE(0, 10);
+  localHeader.writeUInt16LE(0x5d7d, 12);
+  localHeader.writeUInt32LE(crc, 14);
+  localHeader.writeUInt32LE(size, 18);
+  localHeader.writeUInt32LE(size, 22);
+  localHeader.writeUInt16LE(nameBuf.length, 26);
+  localHeader.writeUInt16LE(0, 28);
+  nameBuf.copy(localHeader, 30);
+
+  const localSlice = Buffer.concat([localHeader, contentBuf]);
+
+  const cdRecord = Buffer.alloc(46 + nameBuf.length);
+  cdRecord.writeUInt32LE(0x02014b50, 0);
+  cdRecord.writeUInt16LE(20, 4);
+  cdRecord.writeUInt16LE(20, 6);
+  cdRecord.writeUInt16LE(0, 8);
+  cdRecord.writeUInt16LE(0, 10);
+  cdRecord.writeUInt16LE(0, 12);
+  cdRecord.writeUInt16LE(0x5d7d, 14);
+  cdRecord.writeUInt32LE(crc, 16);
+  cdRecord.writeUInt32LE(size, 20);
+  cdRecord.writeUInt32LE(size, 24);
+  cdRecord.writeUInt16LE(nameBuf.length, 28);
+  cdRecord.writeUInt16LE(0, 30);
+  cdRecord.writeUInt16LE(0, 32);
+  cdRecord.writeUInt16LE(0, 34);
+  cdRecord.writeUInt16LE(0, 36);
+  cdRecord.writeUInt32LE(0, 38);
+  cdRecord.writeUInt32LE(0, 42);
+  nameBuf.copy(cdRecord, 46);
+
+  return { name, cdRecord, localSlice };
+}
+
+function buildMergedZip(baseZipBuf, patchZipBuf, mode) {
+  const baseEntries = parseZipEntries(baseZipBuf);
+  const patchEntries = parseZipEntries(patchZipBuf);
+  const patchNames = new Set(patchEntries.map((e) => e.name));
+
+  const kept = [];
+  for (const e of baseEntries) {
+    if (
+      e.name === "resources/app.asar" ||
+      e.name.startsWith("resources/app/") ||
+      e.name.startsWith("resources/dist/") ||
+      e.name.startsWith("resources/server/") ||
+      e.name === "resources/bobojon-mode.json" ||
+      e.name === "resources/app-mode.json" ||
+      e.name.endsWith(".cmd") ||
+      patchNames.has(e.name)
+    ) {
+      continue;
+    }
+    kept.push(e);
+  }
+  for (const e of patchEntries) {
+    if (mode === "laptop" && (e.name === "Bobojon-POS.cmd" || e.name === "Install-Bobojon-POS.cmd")) continue;
+    if (
+      mode === "pos" &&
+      (e.name === "Bobojon-Laptop.cmd" || e.name === "Install-Bobojon-Windows.cmd" || e.name === "Install-Bobojon.cmd")
+    ) {
+      continue;
+    }
+    kept.push({ name: e.name, cdRecord: Buffer.from(e.cdRecord), localSlice: e.localSlice });
+  }
+  const appModeVal = mode === "pos" ? "monoblock" : "laptop";
+  const modeJson = Buffer.from(JSON.stringify({ appMode: appModeVal, mode: appModeVal }) + "\n", "utf8");
+  kept.push(makeStoredEntry("resources/app-mode.json", modeJson));
+  kept.push(makeStoredEntry("resources/app/electron/app-mode.json", modeJson));
+
+  const localChunks = [];
+  const cdChunks = [];
+  let offset = 0;
+  for (const e of kept) {
+    const cd = Buffer.from(e.cdRecord);
+    cd.writeUInt32LE(offset, 42);
+    localChunks.push(e.localSlice);
+    cdChunks.push(cd);
+    offset += e.localSlice.length;
+  }
+  const cdBuf = Buffer.concat(cdChunks);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(kept.length, 8);
+  eocd.writeUInt16LE(kept.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localChunks, cdBuf, eocd]);
+}
+
+let zipBuildPromise = null;
+
+async function ensurePatchedWindowsZipsOnDisk() {
+  if (zipBuildPromise) return zipBuildPromise;
+  zipBuildPromise = (async () => {
+    try {
+      await fs.mkdir(DATA_DOWNLOADS, { recursive: true });
+      const distDl = path.join(DIST, "downloads");
+      for (const f of [
+        "Bobojon-App-Update.zip",
+        "Bobojon-Laptop.cmd",
+        "Bobojon-POS.cmd",
+        "Install-Bobojon-Windows.cmd",
+        "Install-Bobojon-POS.cmd",
+        "Install-Bobojon.cmd",
+      ]) {
+        const src = path.join(distDl, f);
+        if (fssync.existsSync(src)) {
+          await fs.copyFile(src, path.join(DATA_DOWNLOADS, f));
+        }
+      }
+      const patchPath = path.join(DATA_DOWNLOADS, "Bobojon-App-Update.zip");
+      if (!fssync.existsSync(patchPath)) return { ok: false, reason: "no Bobojon-App-Update.zip" };
+      const patchBuf = await fs.readFile(patchPath);
+      const crc = String(zlib.crc32(patchBuf) >>> 0);
+      const crcFile = path.join(DATA_DOWNLOADS, ".patch-crc");
+      const laptopZip = path.join(DATA_DOWNLOADS, "Bobojon-Windows-Laptop-win64.zip");
+      const posZip = path.join(DATA_DOWNLOADS, "Bobojon-POS-Terminal-win64.zip");
+      const winZip = path.join(DATA_DOWNLOADS, "Bobojon-Windows.zip");
+
+      const prevCrc = fssync.existsSync(crcFile) ? (await fs.readFile(crcFile, "utf8")).trim() : "";
+      if (
+        prevCrc === crc &&
+        fssync.existsSync(laptopZip) &&
+        fssync.statSync(laptopZip).size > 80_000_000 &&
+        fssync.existsSync(posZip) &&
+        fssync.statSync(posZip).size > 80_000_000
+      ) {
+        return { ok: true, cached: true, crc };
+      }
+
+      const baseCache = path.join(DATA_DOWNLOADS, "base-runtime-v100.zip");
+      let baseBuf;
+      if (fssync.existsSync(baseCache) && fssync.statSync(baseCache).size > 80_000_000) {
+        baseBuf = await fs.readFile(baseCache);
+      } else {
+        console.log("[amvera] Downloading base runtime zip from GitHub CDN...");
+        const resp = await fetch(GITHUB_BASE_RUNTIME_ZIP_URL, { redirect: "follow" });
+        if (!resp.ok) throw new Error(`Base zip HTTP ${resp.status}`);
+        baseBuf = Buffer.from(await resp.arrayBuffer());
+        await fs.writeFile(baseCache, baseBuf);
+      }
+
+      console.log("[amvera] Merging Bobojon-App-Update.zip into Windows Laptop & POS zips...");
+      const laptopBuf = buildMergedZip(baseBuf, patchBuf, "laptop");
+      await fs.writeFile(laptopZip, laptopBuf);
+      await fs.copyFile(laptopZip, winZip);
+
+      const posBuf = buildMergedZip(baseBuf, patchBuf, "pos");
+      await fs.writeFile(posZip, posBuf);
+      await fs.writeFile(crcFile, crc, "utf8");
+      console.log(`[amvera] Patched Windows zips ready: laptop=${laptopBuf.length}, pos=${posBuf.length}`);
+      return { ok: true, cached: false, crc, laptopSize: laptopBuf.length, posSize: posBuf.length };
+    } catch (e) {
+      console.error("[amvera] ensurePatchedWindowsZipsOnDisk error:", e);
+      return { ok: false, error: String(e) };
+    } finally {
+      zipBuildPromise = null;
+    }
+  })();
+  return zipBuildPromise;
+}
 
 async function serveStatic(req, reqPath, res) {
   let rel = decodeURIComponent(reqPath.split("?")[0]);
@@ -350,14 +567,17 @@ async function serveStatic(req, reqPath, res) {
         : rawName === "Bobojon-POS.exe"
           ? "Bobojon-POS-Terminal-win64.zip"
           : rawName;
+    if (fname === "Bobojon-Windows-Laptop-win64.zip" || fname === "Bobojon-POS-Terminal-win64.zip") {
+      await ensurePatchedWindowsZipsOnDisk();
+    }
     for (const candidate of [
+      path.join(DATA_DOWNLOADS, fname),
       path.join(DIST, "downloads", fname),
       path.join(__dirname, "..", "public", "downloads", fname),
-      path.join(DATA_DOWNLOADS, fname),
     ]) {
       try {
         const st = await fs.stat(candidate);
-        if (st.isFile()) {
+        if (st.isFile() && st.size > 0) {
           const ext = path.extname(fname).toLowerCase();
           res.writeHead(200, {
             ...CORS_HEADERS,
@@ -366,7 +586,11 @@ async function serveStatic(req, reqPath, res) {
             "Content-Disposition": `attachment; filename="${fname}"`,
             "Cache-Control": "no-store",
           });
-          fssync.createReadStream(candidate).pipe(res);
+          if (req.method === "HEAD") {
+            res.end();
+          } else {
+            fssync.createReadStream(candidate).pipe(res);
+          }
           return;
         }
       } catch {
@@ -577,10 +801,87 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/admin/sync-github-release") {
+    try {
+      const raw = await readBodyUtf8(req, 1024 * 1024);
+      const body = JSON.parse(raw || "{}");
+      const token = String(body.token || "").trim();
+      const tags = Array.isArray(body.tags) && body.tags.length ? body.tags : ["v1.1.0", "v1.0.0"];
+      const buildStatus = await ensurePatchedWindowsZipsOnDisk();
+      if (!token) {
+        await sendJson(req, res, 200, { ok: true, buildStatus, uploaded: [] });
+        return;
+      }
+      const filesToUpload = [
+        "Bobojon-Windows-Laptop-win64.zip",
+        "Bobojon-POS-Terminal-win64.zip",
+        "Bobojon-Windows.zip",
+        "Bobojon-App-Update.zip",
+        "Bobojon-Laptop.cmd",
+        "Bobojon-POS.cmd",
+        "Install-Bobojon-Windows.cmd",
+        "Install-Bobojon-POS.cmd",
+        "Install-Bobojon.cmd",
+      ];
+      const uploaded = [];
+      for (const tag of tags) {
+        const relResp = await fetch(`https://api.github.com/repos/Koujikin711/bobojon/releases/tags/${tag}`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/vnd.github+json",
+            "User-Agent": "bobojon-amvera",
+          },
+        });
+        if (!relResp.ok) {
+          uploaded.push({ tag, error: `release fetch HTTP ${relResp.status}` });
+          continue;
+        }
+        const release = await relResp.json();
+        const existingAssets = Array.isArray(release.assets) ? release.assets : [];
+        for (const fname of filesToUpload) {
+          const fpath = path.join(DATA_DOWNLOADS, fname);
+          if (!fssync.existsSync(fpath)) continue;
+          const prevAsset = existingAssets.find((a) => a.name === fname);
+          if (prevAsset) {
+            await fetch(`https://api.github.com/repos/Koujikin711/bobojon/releases/assets/${prevAsset.id}`, {
+              method: "DELETE",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/vnd.github+json",
+                "User-Agent": "bobojon-amvera",
+              },
+            });
+          }
+          const fileBuf = await fs.readFile(fpath);
+          const upResp = await fetch(
+            `https://uploads.github.com/repos/Koujikin711/bobojon/releases/${release.id}/assets?name=${encodeURIComponent(fname)}`,
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/vnd.github+json",
+                "Content-Type": fname.endsWith(".zip") ? "application/zip" : "application/octet-stream",
+                "Content-Length": String(fileBuf.length),
+                "User-Agent": "bobojon-amvera",
+              },
+              body: fileBuf,
+            },
+          );
+          uploaded.push({ tag, file: fname, status: upResp.status, size: fileBuf.length });
+        }
+      }
+      await sendJson(req, res, 200, { ok: true, buildStatus, uploaded });
+    } catch (e) {
+      await sendJson(req, res, 500, { ok: false, error: String(e) });
+    }
+    return;
+  }
+
   await serveStatic(req, url.pathname, res);
 });
 
 await ensure();
+ensurePatchedWindowsZipsOnDisk().catch((e) => console.error("[amvera] background zip init:", e));
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`bobojon amvera on :${PORT}, data ${DATA_DIR}, gzip-v6`);
 });

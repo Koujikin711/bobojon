@@ -32,14 +32,36 @@ if exist "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64.zip" goto :use_dl_z
 goto :download_zip
 
 :copy_from_src
-echo Подготовка файлов программы из текущей папки...
+if exist "%SRC%resources\app.asar" (
+  del /f /q "%TMP_PATCH%" >nul 2>&1
+  curl.exe -fsSL --connect-timeout 8 -o "%TMP_PATCH%" "%PATCH_URL%" >nul 2>&1
+  if exist "%TMP_PATCH%" (
+    del /f /q "%SRC%resources\app.asar" >nul 2>&1
+    tar.exe -xf "%TMP_PATCH%" -C "%SRC%." >nul 2>&1
+  )
+)
+> "%SRC%resources\app-mode.json" echo {"appMode":"monoblock"}
+if exist "%SRC%resources\app\electron" > "%SRC%resources\app\electron\app-mode.json" echo {"appMode":"monoblock"}
+echo Открываем Бобочон POS...
+start "" "%SRC%Bobojon.exe" --monoblock
 robocopy "%SRC%." "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
-goto :apply_patch
+goto :apply_patch_silent
 
 :copy_from_dl1
-echo Найдена скачанная папка в Загрузках, копируем в "%TARGET%"...
+if exist "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64\resources\app.asar" (
+  del /f /q "%TMP_PATCH%" >nul 2>&1
+  curl.exe -fsSL --connect-timeout 8 -o "%TMP_PATCH%" "%PATCH_URL%" >nul 2>&1
+  if exist "%TMP_PATCH%" (
+    del /f /q "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64\resources\app.asar" >nul 2>&1
+    tar.exe -xf "%TMP_PATCH%" -C "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64" >nul 2>&1
+  )
+)
+> "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64\resources\app-mode.json" echo {"appMode":"monoblock"}
+if exist "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64\resources\app\electron" > "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64\resources\app\electron\app-mode.json" echo {"appMode":"monoblock"}
+echo Открываем Бобочон POS...
+start "" "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64\Bobojon.exe" --monoblock
 robocopy "%USERPROFILE%\Downloads\Bobojon-POS-Terminal-win64" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
-goto :apply_patch
+goto :apply_patch_silent
 
 :copy_from_localapp
 robocopy "%LOCALAPPDATA%\Programs\BobojonPOS" "%TARGET%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
@@ -105,12 +127,12 @@ if not exist "%TMP_PATCH%" goto :configure_and_run
 del /f /q "%TARGET%\resources\app.asar" >nul 2>&1
 where tar.exe >nul 2>&1
 if errorlevel 1 goto :extract_patch_ps
-tar.exe -xf "%TMP_PATCH%" -C "%TARGET%\resources" >nul 2>&1
+tar.exe -xf "%TMP_PATCH%" -C "%TARGET%" >nul 2>&1
 del /f /q "%TMP_PATCH%" >nul 2>&1
 goto :configure_and_run
 
 :extract_patch_ps
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference = 'SilentlyContinue'; Expand-Archive -Path '%TMP_PATCH%' -DestinationPath '%TARGET%\resources' -Force" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference = 'SilentlyContinue'; Expand-Archive -Path '%TMP_PATCH%' -DestinationPath '%TARGET%' -Force" >nul 2>&1
 del /f /q "%TMP_PATCH%" >nul 2>&1
 
 :configure_and_run
@@ -121,7 +143,19 @@ if exist "%TARGET%\resources\app\electron" > "%TARGET%\resources\app\electron\ap
 echo.
 echo [3/3] Открываем Бобочон POS (Моноблок) и создаём ярлык «Бобочон POS» на Рабочем столе...
 start "" "%EXE%" --monoblock
+goto :create_shortcuts
 
+:apply_patch_silent
+if exist "%TMP_PATCH%" (
+  del /f /q "%TARGET%\resources\app.asar" >nul 2>&1
+  tar.exe -xf "%TMP_PATCH%" -C "%TARGET%" >nul 2>&1
+  del /f /q "%TMP_PATCH%" >nul 2>&1
+)
+if not exist "%TARGET%\resources" mkdir "%TARGET%\resources"
+> "%TARGET%\resources\app-mode.json" echo {"appMode":"monoblock"}
+if exist "%TARGET%\resources\app\electron" > "%TARGET%\resources\app\electron\app-mode.json" echo {"appMode":"monoblock"}
+
+:create_shortcuts
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $t = '%TARGET%'; $e = '%EXE%'; $dirs = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')); foreach ($d in $dirs) { try { if ($d -and (Test-Path $d)) { $lnk = $ws.CreateShortcut((Join-Path $d 'Бобочон POS.lnk')); $lnk.TargetPath = $e; $lnk.Arguments = '--monoblock'; $lnk.WorkingDirectory = $t; $lnk.IconLocation = $e + ',0'; $lnk.Save() } } catch {} }" >nul 2>&1
 exit /b 0
 
