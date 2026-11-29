@@ -30,6 +30,8 @@ goto :download_zip
 :run_in_place
 if not exist "%SRC%resources" mkdir "%SRC%resources"
 > "%SRC%resources\app-mode.json" echo {"appMode":"monoblock"}
+echo Включаем расширенный режим двух экранов Windows (Extend)...
+start "" /B "%SystemRoot%\System32\DisplaySwitch.exe" /extend >nul 2>&1
 echo Запускаем Бобочон POS (Моноблок)...
 start "" "%SRC%Bobojon.exe" --monoblock
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $t = '%SRC%'; $e = '%SRC%Bobojon.exe'; $dirs = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')); foreach ($d in $dirs) { try { if ($d -and (Test-Path $d)) { $lnk = $ws.CreateShortcut((Join-Path $d 'Бобочон POS.lnk')); $lnk.TargetPath = $e; $lnk.Arguments = '--monoblock'; $lnk.WorkingDirectory = $t; $lnk.IconLocation = $e + ',0'; $lnk.Save() } } catch {} }" >nul 2>&1
@@ -100,7 +102,8 @@ if not exist "%TARGET%\resources" mkdir "%TARGET%\resources"
 > "%TARGET%\resources\app-mode.json" echo {"appMode":"monoblock"}
 
 echo.
-echo [3/3] Запускаем Бобочон POS (Моноблок) и создаём ярлык на Рабочем столе...
+echo [3/3] Включаем режим двух экранов Windows (Extend), запускаем Бобочон POS (Моноблок) и создаём ярлык...
+start "" /B "%SystemRoot%\System32\DisplaySwitch.exe" /extend >nul 2>&1
 start "" "%EXE%" --monoblock
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $t = '%TARGET%'; $e = '%EXE%'; $dirs = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')); foreach ($d in $dirs) { try { if ($d -and (Test-Path $d)) { $lnk = $ws.CreateShortcut((Join-Path $d 'Бобочон POS.lnk')); $lnk.TargetPath = $e; $lnk.Arguments = '--monoblock'; $lnk.WorkingDirectory = $t; $lnk.IconLocation = $e + ',0'; $lnk.Save() } } catch {} }" >nul 2>&1

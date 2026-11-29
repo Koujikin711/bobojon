@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { AppLayout } from "./components/AppLayout";
 import { LoginPage } from "./pages/LoginPage";
@@ -20,8 +20,24 @@ import { CustomerDisplayPage } from "./pages/CustomerDisplayPage";
 import { startAutoSync } from "./core/sync";
 import type { Permission } from "./core/permissions";
 
+function isCustomerScreenLocation(): boolean {
+  if (typeof window === "undefined") return false;
+  const search = window.location.search || "";
+  const hash = window.location.hash || "";
+  const pathname = window.location.pathname || "";
+  return (
+    search.includes("screen=customer") ||
+    search.includes("customer=1") ||
+    hash.startsWith("#/customer") ||
+    hash.startsWith("#customer") ||
+    hash.includes("/terminal/customer") ||
+    pathname.endsWith("/customer")
+  );
+}
+
 function Guard({ perm, children }: { perm?: Permission; children: React.ReactNode }) {
   const { user, allow, loading } = useAuth();
+  if (isCustomerScreenLocation()) return <CustomerDisplayPage />;
   if (loading) return <div className="login-wrap">Загрузка…</div>;
   if (!user) return <Navigate to="/login" replace />;
   if (perm && !allow(perm)) return <Navigate to="/pos" replace />;
@@ -36,11 +52,16 @@ function HomeRedirect() {
 
 function AppRoutes() {
   const { user, loading } = useAuth();
+  const loc = useLocation();
 
   useEffect(() => {
     const stop = startAutoSync();
     return () => stop();
   }, []);
+
+  if (isCustomerScreenLocation() || loc.pathname === "/customer" || loc.pathname === "/terminal/customer") {
+    return <CustomerDisplayPage />;
+  }
 
   if (loading) return <div className="login-wrap">Загрузка…</div>;
 
@@ -78,6 +99,9 @@ function AppRoutes() {
 }
 
 export default function App() {
+  if (isCustomerScreenLocation()) {
+    return <CustomerDisplayPage />;
+  }
   return (
     <AuthProvider>
       <AppRoutes />

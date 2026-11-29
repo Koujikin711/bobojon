@@ -142,6 +142,27 @@ function resolveDisplays() {
   return { cashierDisplay: primary, customerDisplay: secondary };
 }
 
+/**
+ * На кассовых моноблоках Windows по умолчанию часто включён режим «Повторяющийся экран» (Duplicate / Clone),
+ * из-за чего на обоих мониторах показывается одно и то же, а Electron видит только 1 монитор.
+ * Команда `DisplaySwitch.exe /extend` автоматически переключает Windows в режим «Расширить эти экраны» (Extend)!
+ */
+function ensureWindowsExtendedDisplays() {
+  if (process.platform !== "win32" || !IS_MONOBLOCK) return;
+  try {
+    const sysRoot = process.env.SystemRoot || "C:\\Windows";
+    const displaySwitchExe = path.join(sysRoot, "System32", "DisplaySwitch.exe");
+    const cmd = fs.existsSync(displaySwitchExe) ? displaySwitchExe : "DisplaySwitch.exe";
+    spawn(cmd, ["/extend"], {
+      stdio: "ignore",
+      windowsHide: true,
+      detached: true,
+    }).on("error", () => undefined);
+  } catch {
+    /* ignore */
+  }
+}
+
 function placeOnDisplay(win, display, { fullscreen = true } = {}) {
   if (!win || win.isDestroyed() || !display) return;
   const { x, y, width, height } = display.bounds;
@@ -444,21 +465,36 @@ function appHtmlPath() {
   return path.join(distPath(), "index.html");
 }
 
-async function loadTargetInWindow(win, hashRoute = "") {
+async function loadTargetInWindow(win, hashRoute = "", isCustomer = false) {
   if (isDev) {
     const url = await resolveDevUrl();
     await waitForPort(5175, "127.0.0.1", 120000).catch(() => null);
-    await win.loadURL(`${url}/${hashRoute}`);
+    const suffix = isCustomer ? "?screen=customer#/customer" : hashRoute;
+    await win.loadURL(`${url}/${suffix}`);
+    return;
+  }
+  if (isCustomer) {
+    await win.loadFile(appHtmlPath(), {
+      search: "screen=customer",
+      hash: "/customer",
+    });
     return;
   }
   await win.loadFile(appHtmlPath(), hashRoute ? { hash: hashRoute.replace(/^#/, "") } : undefined);
 }
 
 async function ensureCustomerWindow(forceWindowed = false) {
-  const { customerDisplay } = resolveDisplays();
+  let { customerDisplay } = resolveDisplays();
+
+  if (!customerDisplay && IS_MONOBLOCK && process.platform === "win32") {
+    ensureWindowsExtendedDisplays();
+    await new Promise((r) => setTimeout(r, 1500));
+    ({ customerDisplay } = resolveDisplays());
+  }
 
   if (customerWin && !customerWin.isDestroyed()) {
     if (customerDisplay) {
+      customerWin.setFullScreen(false);
       placeOnDisplay(customerWin, customerDisplay, { fullscreen: true });
     }
     customerWin.show();
@@ -504,7 +540,7 @@ async function ensureCustomerWindow(forceWindowed = false) {
     });
   }
 
-  await loadTargetInWindow(customerWin, "#/customer");
+  await loadTargetInWindow(customerWin, "#/customer", true);
   customerWin.webContents.on("did-finish-load", () => {
     sendCustomerState();
   });
@@ -525,11 +561,8 @@ function focusCashierWindow() {
   }
 }
 
-function swapScreensNow() {
-  const cfg = readConfig();
-  const next = writeConfig({ swapScreens: !cfg.swapScreens });
+function applyDisplaysLayout() {
   const { cashierDisplay, customerDisplay } = resolveDisplays();
-
   if (cashierWin && !cashierWin.isDestroyed() && cashierDisplay) {
     cashierWin.setFullScreen(false);
     placeOnDisplay(cashierWin, cashierDisplay, { fullscreen: true });
@@ -542,8 +575,17 @@ function swapScreensNow() {
   } else if (customerDisplay && cashierWin && !cashierWin.isDestroyed()) {
     void ensureCustomerWindow(false);
   }
-
   setTimeout(() => focusCashierWindow(), 80);
+}
+
+function swapScreensNow() {
+  const cfg = readConfig();
+  const next = writeConfig({ swapScreens: !cfg.swapScreens });
+  if (IS_MONOBLOCK && process.platform === "win32" && screen.getAllDisplays().length < 2) {
+    ensureWindowsExtendedDisplays();
+    setTimeout(() => applyDisplaysLayout(), 1500);
+  }
+  applyDisplaysLayout();
   return { ok: true, swapScreens: next.swapScreens };
 }
 
@@ -720,6 +762,9 @@ function registerIpc() {
 
 async function createWindow() {
   if (IS_MONOBLOCK) {
+    if (process.platform === "win32" && screen.getAllDisplays().length < 2) {
+      ensureWindowsExtendedDisplays();
+    }
     const { cashierDisplay, customerDisplay } = resolveDisplays();
     const b = cashierDisplay.bounds;
 
@@ -743,10 +788,16 @@ async function createWindow() {
       },
     });
 
-    await loadTargetInWindow(cashierWin, "");
+    await loadTargetInWindow(cashierWin, "", false);
 
     if (customerDisplay) {
       await ensureCustomerWindow(false);
+    } else if (process.platform === "win32") {
+      setTimeout(() => {
+        if (cashierWin && !cashierWin.isDestroyed()) {
+          applyDisplaysLayout();
+        }
+      }, 1500);
     }
   } else {
     // Режим ноутбука владельца Windows (стандартное окно)
@@ -834,7 +885,12 @@ if (!gotSingleInstanceLock) {
     } else {
       screen.on("display-added", () => {
         if (cashierWin && !cashierWin.isDestroyed()) {
-          void ensureCustomerWindow(false);
+          applyDisplaysLayout();
+        }
+      });
+      screen.on("display-metrics-changed", () => {
+        if (cashierWin && !cashierWin.isDestroyed()) {
+          applyDisplaysLayout();
         }
       });
     }
