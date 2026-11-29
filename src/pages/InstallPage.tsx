@@ -13,9 +13,11 @@ interface BeforeInstallPromptEvent extends Event {
 
 const AMVERA_ORIGIN = "https://bobojon-koujikin.mia0.amvera.tech";
 
+const LAPTOP_SETUP_EXE_HREF = `${AMVERA_ORIGIN}/nb-setup.exe`;
 const LAPTOP_ZIP_HREF = `${AMVERA_ORIGIN}/nb.zip`;
 const LAPTOP_SETUP_ZIP_HREF = `${AMVERA_ORIGIN}/nb-setup.zip`;
 const LAPTOP_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-Laptop.cmd`;
+const MONOBLOCK_SETUP_EXE_HREF = `${AMVERA_ORIGIN}/pos-setup.exe`;
 const MONOBLOCK_ZIP_HREF = `${AMVERA_ORIGIN}/pos.zip`;
 const MONOBLOCK_SETUP_ZIP_HREF = `${AMVERA_ORIGIN}/pos-setup.zip`;
 const MONOBLOCK_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-POS.cmd`;
@@ -173,17 +175,24 @@ export function InstallPage() {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
             <a
               className="btn"
+              href={LAPTOP_SETUP_EXE_HREF}
+              style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
+            >
+              ⬇ Скачать установщик (Bobojon-Laptop-Setup.exe)
+            </a>
+            <a
+              className="btn secondary"
               href={LAPTOP_ZIP_HREF}
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
-              ⬇ Скачать программу для Ноутбука (ZIP)
+              ⬇ Скачать архив для Ноутбука (ZIP)
             </a>
             <a
               className="btn secondary"
               href={LAPTOP_SETUP_ZIP_HREF}
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
-              ⚡ Быстрый установщик (ZIP без блокировки Edge)
+              ⚡ Установщик в ZIP (без блокировки Edge)
             </a>
             <button
               className="btn secondary"
@@ -250,17 +259,24 @@ export function InstallPage() {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
             <a
               className="btn"
+              href={MONOBLOCK_SETUP_EXE_HREF}
+              style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
+            >
+              ⬇ Скачать установщик POS (Bobojon-POS-Setup.exe)
+            </a>
+            <a
+              className="btn secondary"
               href={MONOBLOCK_ZIP_HREF}
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
-              ⬇ Скачать программу для Моноблока POS (ZIP)
+              ⬇ Скачать архив для Моноблока POS (ZIP)
             </a>
             <a
               className="btn secondary"
               href={MONOBLOCK_SETUP_ZIP_HREF}
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
-              ⚡ Быстрый установщик POS (ZIP без блокировки Edge)
+              ⚡ Установщик POS в ZIP (без блокировки Edge)
             </a>
             <button
               className="btn secondary"

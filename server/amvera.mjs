@@ -3,8 +3,10 @@
  * Env: PORT, BOBOJON_DATA_DIR (default /data)
  */
 import http from "node:http";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import fssync from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
@@ -407,6 +409,7 @@ function makeStoredEntry(name, contentBuf) {
 }
 
 const CLEAN_PE_RSRC_PATH = path.join(__dirname, "clean-pe-rsrc.bin");
+const NSIS_PORTABLE_TAR_PATH = path.join(__dirname, "nsis-portable.tar.gz");
 
 function makeDeflatedEntry(name, rawBuf) {
   const nameBuf = Buffer.from(name, "utf8");
@@ -420,7 +423,7 @@ function makeDeflatedEntry(name, rawBuf) {
   localHeader.writeUInt16LE(20, 4);
   localHeader.writeUInt16LE(0, 6);
   localHeader.writeUInt16LE(8, 8);
-  localHeader.writeUInt16LE(0, 10);
+  localHeader.writeUInt16LE(0x4000, 10);
   localHeader.writeUInt16LE(0x5d7d, 12);
   localHeader.writeUInt32LE(crc, 14);
   localHeader.writeUInt32LE(compSize, 18);
@@ -433,11 +436,11 @@ function makeDeflatedEntry(name, rawBuf) {
 
   const cdRecord = Buffer.alloc(46 + nameBuf.length);
   cdRecord.writeUInt32LE(0x02014b50, 0);
-  cdRecord.writeUInt16LE(20, 4);
+  cdRecord.writeUInt16LE(0x031e, 4);
   cdRecord.writeUInt16LE(20, 6);
   cdRecord.writeUInt16LE(0, 8);
   cdRecord.writeUInt16LE(8, 10);
-  cdRecord.writeUInt16LE(0, 12);
+  cdRecord.writeUInt16LE(0x4000, 12);
   cdRecord.writeUInt16LE(0x5d7d, 14);
   cdRecord.writeUInt32LE(crc, 16);
   cdRecord.writeUInt32LE(compSize, 20);
@@ -447,7 +450,7 @@ function makeDeflatedEntry(name, rawBuf) {
   cdRecord.writeUInt16LE(0, 32);
   cdRecord.writeUInt16LE(0, 34);
   cdRecord.writeUInt16LE(0, 36);
-  cdRecord.writeUInt32LE(0, 38);
+  cdRecord.writeUInt32LE(0x81ff0020, 38);
   cdRecord.writeUInt32LE(0, 42);
   nameBuf.copy(cdRecord, 46);
 
@@ -465,6 +468,13 @@ function getCleanBobojonExeEntryFromBase(baseZipBuf) {
     const method = exeEntry.localSlice.readUInt16LE(8);
     const compData = exeEntry.localSlice.subarray(30 + lNameLen + lExtraLen);
     const rawExe = method === 8 ? zlib.inflateRawSync(compData) : Buffer.from(compData);
+    if (rawExe.length === 190557184 && cleanRsrc.length === 99336) {
+      cleanRsrc.subarray(0, 4).copy(rawExe, 276);
+      cleanRsrc.subarray(4, 8).copy(rawExe, 912);
+      cleanRsrc.subarray(8, 8 + 99328).copy(rawExe, 189453824);
+      console.log("[amvera] Applied exact ASAR PE .rsrc section to Bobojon.exe!");
+      return makeDeflatedEntry("Bobojon.exe", rawExe);
+    }
     if (rawExe.length === 190557184 && cleanRsrc.length === 99328) {
       rawExe[276] = 0;
       rawExe[912] = 0;
@@ -490,12 +500,14 @@ function buildMergedZip(baseZipBuf, patchZipBuf, mode, cleanExeEntry = null) {
     if (
       low === "resources/app.asar" ||
       (low.endsWith("/app.asar") && !low.endsWith("default_app.asar")) ||
+      low.startsWith("resources/app.asar.unpacked/") ||
       low.startsWith("resources/app/") ||
       low.startsWith("resources/dist/") ||
       low.startsWith("resources/server/") ||
       low.endsWith("bobojon-mode.json") ||
       low.endsWith("app-mode.json") ||
       low.endsWith(".cmd") ||
+      /[^\x00-\x7f]/.test(norm) ||
       patchNames.has(norm)
     ) {
       continue;
@@ -511,11 +523,10 @@ function buildMergedZip(baseZipBuf, patchZipBuf, mode, cleanExeEntry = null) {
     kept.push(e);
   }
   for (const e of patchEntries) {
-    if (e.name === "resources/app-mode.json" || e.name === "resources/app/electron/app-mode.json") continue;
-    if (mode === "laptop" && (e.name === "Bobojon-POS.cmd" || e.name === "Install-Bobojon-POS.cmd")) continue;
     if (
-      mode === "pos" &&
-      (e.name === "Bobojon-Laptop.cmd" || e.name === "Install-Bobojon-Windows.cmd" || e.name === "Install-Bobojon.cmd")
+      e.name === "resources/app-mode.json" ||
+      e.name === "resources/app/electron/app-mode.json" ||
+      e.name.endsWith(".cmd")
     ) {
       continue;
     }
@@ -524,13 +535,14 @@ function buildMergedZip(baseZipBuf, patchZipBuf, mode, cleanExeEntry = null) {
   const appModeVal = mode === "pos" ? "monoblock" : "laptop";
   const modeJson = Buffer.from(JSON.stringify({ appMode: appModeVal, mode: appModeVal }) + "\n", "utf8");
   kept.push(makeStoredEntry("resources/app-mode.json", modeJson));
-  kept.push(makeStoredEntry("resources/app/electron/app-mode.json", modeJson));
 
   const localChunks = [];
   const cdChunks = [];
   let offset = 0;
   for (const e of kept) {
     const cd = Buffer.from(e.cdRecord);
+    const isDir = e.name.endsWith("/");
+    cd.writeUInt32LE(isDir ? 0x41ed0010 : 0x81ff0020, 38);
     cd.writeUInt32LE(offset, 42);
     localChunks.push(e.localSlice);
     cdChunks.push(cd);
@@ -548,6 +560,131 @@ function buildMergedZip(baseZipBuf, patchZipBuf, mode, cleanExeEntry = null) {
   eocd.writeUInt16LE(0, 20);
 
   return Buffer.concat([...localChunks, cdBuf, eocd]);
+}
+
+async function extractZipBufferToDir(zipBuf, destDir) {
+  await fs.rm(destDir, { recursive: true, force: true });
+  await fs.mkdir(destDir, { recursive: true });
+  const entries = parseZipEntries(zipBuf);
+  for (const e of entries) {
+    const rel = e.name.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!rel || rel.includes("..")) continue;
+    const fullPath = path.join(destDir, rel);
+    if (rel.endsWith("/")) {
+      await fs.mkdir(fullPath, { recursive: true });
+      continue;
+    }
+    await fs.mkdir(path.dirname(fullPath), { recursive: true });
+    const lNameLen = e.localSlice.readUInt16LE(26);
+    const lExtraLen = e.localSlice.readUInt16LE(28);
+    const method = e.localSlice.readUInt16LE(8);
+    const compData = e.localSlice.subarray(30 + lNameLen + lExtraLen);
+    const rawData = method === 8 ? zlib.inflateRawSync(compData) : compData;
+    await fs.writeFile(fullPath, rawData, { mode: 0o755 });
+  }
+}
+
+async function buildNsisInstallersFromMergedZip(laptopBuf, crc) {
+  if (!fssync.existsSync(NSIS_PORTABLE_TAR_PATH)) return;
+  const nsisCrcFile = path.join(DATA_DOWNLOADS, ".nsis-crc-v4");
+  const laptopSetupExe = path.join(DATA_DOWNLOADS, "Bobojon-Laptop-Setup.exe");
+  const posSetupExe = path.join(DATA_DOWNLOADS, "Bobojon-POS-Setup.exe");
+  const prevNsisCrc = fssync.existsSync(nsisCrcFile) ? (await fs.readFile(nsisCrcFile, "utf8")).trim() : "";
+  if (
+    prevNsisCrc === crc &&
+    fssync.existsSync(laptopSetupExe) &&
+    fssync.statSync(laptopSetupExe).size > 50_000_000 &&
+    fssync.existsSync(posSetupExe) &&
+    fssync.statSync(posSetupExe).size > 50_000_000
+  ) {
+    return;
+  }
+
+  const tmpRoot = path.join(os.tmpdir(), "bobojon-nsis-build");
+  const nsisDir = path.join(tmpRoot, "nsis");
+  const stageDir = path.join(tmpRoot, "stage");
+  try {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+    await fs.mkdir(nsisDir, { recursive: true });
+    spawnSync("tar", ["-xzf", NSIS_PORTABLE_TAR_PATH, "-C", nsisDir], { stdio: "inherit" });
+    const makensis = path.join(nsisDir, "linux", "makensis");
+    if (!fssync.existsSync(makensis)) return;
+    await fs.chmod(makensis, 0o755);
+
+    console.log("[amvera] Extracting runtime stage for NSIS Setup.exe compilation...");
+    await extractZipBufferToDir(laptopBuf, stageDir);
+
+    const variants = [
+      {
+        mode: "laptop",
+        outExe: laptopSetupExe,
+        appTitle: "Бобочон — Ноутбук владельца",
+        shortcutName: "Бобочон",
+        flagArg: "--laptop",
+        installFolderName: "Bobojon",
+      },
+      {
+        mode: "monoblock",
+        outExe: posSetupExe,
+        appTitle: "Бобочон POS — Моноблок",
+        shortcutName: "Бобочон POS",
+        flagArg: "--monoblock",
+        installFolderName: "BobojonPOS",
+      },
+    ];
+
+    for (const v of variants) {
+      await fs.writeFile(
+        path.join(stageDir, "resources", "app-mode.json"),
+        JSON.stringify({ appMode: v.mode, mode: v.mode }, null, 2) + "\n",
+        "utf8",
+      );
+      const nsiFile = path.join(tmpRoot, `installer-${v.mode}.nsi`);
+      const tmpOutExe = `${v.outExe}.tmp`;
+      const nsiContent = [
+        "Unicode true",
+        "SetCompressor /FINAL zlib",
+        `Name "${v.appTitle}"`,
+        `OutFile "${tmpOutExe}"`,
+        `InstallDir "$LOCALAPPDATA\\Programs\\${v.installFolderName}"`,
+        "RequestExecutionLevel user",
+        "AutoCloseWindow true",
+        "ShowInstDetails show",
+        "",
+        "Page instfiles",
+        "",
+        'LoadLanguageFile "${NSISDIR}\\Contrib\\Language files\\Russian.nlf"',
+        "",
+        'Section "Install"',
+        '  DetailPrint "Остановка предыдущих процессов Бобочон..."',
+        '  nsExec::ExecToLog \'taskkill /F /IM "Bobojon.exe"\'',
+        "  SetOverwrite on",
+        `  DetailPrint "Установка и запуск ${v.appTitle}..."`,
+        '  SetOutPath "$INSTDIR"',
+        `  File /r "${stageDir}/*.*"`,
+        `  CreateDirectory "$SMPROGRAMS\\${v.shortcutName}"`,
+        `  CreateShortCut "$SMPROGRAMS\\${v.shortcutName}\\${v.shortcutName}.lnk" "$INSTDIR\\Bobojon.exe" "${v.flagArg}" "$INSTDIR\\Bobojon.exe" 0`,
+        `  CreateShortCut "$DESKTOP\\${v.shortcutName}.lnk" "$INSTDIR\\Bobojon.exe" "${v.flagArg}" "$INSTDIR\\Bobojon.exe" 0`,
+        `  Exec '"$INSTDIR\\Bobojon.exe" ${v.flagArg}'`,
+        "SectionEnd",
+        "",
+      ].join("\n");
+      await fs.writeFile(nsiFile, nsiContent, "utf8");
+      const res = spawnSync(makensis, ["-V2", nsiFile], {
+        stdio: "inherit",
+        env: { ...process.env, NSISDIR: nsisDir },
+      });
+      if (res.status === 0 && fssync.existsSync(tmpOutExe)) {
+        await fs.rename(tmpOutExe, v.outExe);
+        console.log(`[amvera] Built NSIS Setup.exe [${v.mode}]: ${v.outExe} (${fssync.statSync(v.outExe).size} bytes)`);
+      }
+    }
+    await fs.writeFile(nsisCrcFile, crc, "utf8");
+  } catch (e) {
+    console.error("[amvera] buildNsisInstallersFromMergedZip error:", e);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 let zipBuildPromise = null;
@@ -574,8 +711,9 @@ async function ensurePatchedWindowsZipsOnDisk() {
       const patchPath = path.join(DATA_DOWNLOADS, "Bobojon-App-Update.zip");
       if (!fssync.existsSync(patchPath)) return { ok: false, reason: "no Bobojon-App-Update.zip" };
       const patchBuf = await fs.readFile(patchPath);
-      const crc = `clean-pe-v3-${zlib.crc32(patchBuf) >>> 0}`;
-      const crcFile = path.join(DATA_DOWNLOADS, ".patch-crc-v3");
+      const rsrcBuf = fssync.existsSync(CLEAN_PE_RSRC_PATH) ? fssync.readFileSync(CLEAN_PE_RSRC_PATH) : Buffer.alloc(0);
+      const crc = `asar-pe-v4-${zlib.crc32(patchBuf) >>> 0}-${zlib.crc32(rsrcBuf) >>> 0}`;
+      const crcFile = path.join(DATA_DOWNLOADS, ".patch-crc-v4");
       const laptopZip = path.join(DATA_DOWNLOADS, "Bobojon-Windows-Laptop-win64.zip");
       const posZip = path.join(DATA_DOWNLOADS, "Bobojon-POS-Terminal-win64.zip");
       const winZip = path.join(DATA_DOWNLOADS, "Bobojon-Windows.zip");
@@ -588,6 +726,7 @@ async function ensurePatchedWindowsZipsOnDisk() {
         fssync.existsSync(posZip) &&
         fssync.statSync(posZip).size > 80_000_000
       ) {
+        await buildNsisInstallersFromMergedZip(await fs.readFile(laptopZip), crc);
         return { ok: true, cached: true, crc };
       }
 
@@ -603,7 +742,7 @@ async function ensurePatchedWindowsZipsOnDisk() {
         await fs.writeFile(baseCache, baseBuf);
       }
 
-      console.log("[amvera] Merging Bobojon-App-Update.zip + clean Bobojon.exe into Windows Laptop & POS zips...");
+      console.log("[amvera] Merging Bobojon-App-Update.zip (asar: true) + Bobojon.exe into Windows Laptop & POS zips...");
       const cleanExeEntry = getCleanBobojonExeEntryFromBase(baseBuf);
       const laptopBuf = buildMergedZip(baseBuf, patchBuf, "laptop", cleanExeEntry);
       await fs.writeFile(laptopZip, laptopBuf);
@@ -613,6 +752,8 @@ async function ensurePatchedWindowsZipsOnDisk() {
       await fs.writeFile(posZip, posBuf);
       await fs.writeFile(crcFile, crc, "utf8");
       console.log(`[amvera] Patched Windows zips ready: laptop=${laptopBuf.length}, pos=${posBuf.length}`);
+
+      await buildNsisInstallersFromMergedZip(laptopBuf, crc);
       return { ok: true, cached: false, crc, laptopSize: laptopBuf.length, posSize: posBuf.length };
     } catch (e) {
       console.error("[amvera] ensurePatchedWindowsZipsOnDisk error:", e);
@@ -682,18 +823,32 @@ async function serveStatic(req, reqPath, res) {
   // Если они загружены — /nb.exe, /pos.exe и /nb.zip, /pos.zip (в ZIP ровно один .exe) работают даже
   // при двойном клике внутри нераспакованного ZIP в проводнике Windows.
   const SETUP_KIND =
-    rel === "/nb.exe" || rel === "/nb-setup.exe" || rel === "/laptop.exe" || rel === "/downloads/Bobojon-Laptop-Setup.exe"
+    rel === "/nb.exe" ||
+    rel === "/nb-setup.exe" ||
+    rel === "/laptop.exe" ||
+    rel === "/downloads/Bobojon-Laptop-Setup.exe" ||
+    rel === "/downloads/Bobojon-Laptop.exe" ||
+    rel === "/downloads/Bobojon.exe" ||
+    rel === "/downloads/Bobojon-Windows.exe"
       ? { exe: "Bobojon-Laptop-Setup.exe", zip: false }
-      : rel === "/pos.exe" || rel === "/pos-setup.exe" || rel === "/monoblock.exe" || rel === "/downloads/Bobojon-POS-Setup.exe"
+      : rel === "/pos.exe" ||
+          rel === "/pos-setup.exe" ||
+          rel === "/monoblock.exe" ||
+          rel === "/downloads/Bobojon-POS-Setup.exe" ||
+          rel === "/downloads/Bobojon-POS.exe"
         ? { exe: "Bobojon-POS-Setup.exe", zip: false }
-        : rel === "/nb.zip" || rel === "/laptop.zip" || rel === "/nb-setup.zip" || rel === "/downloads/Bobojon-Laptop-Setup.zip"
+        : rel === "/nb-setup.zip" || rel === "/downloads/Bobojon-Laptop-Setup.zip"
           ? { exe: "Bobojon-Laptop-Setup.exe", zip: true }
-          : rel === "/pos.zip" || rel === "/monoblock.zip" || rel === "/pos-setup.zip" || rel === "/downloads/Bobojon-POS-Setup.zip"
+          : rel === "/pos-setup.zip" || rel === "/downloads/Bobojon-POS-Setup.zip"
             ? { exe: "Bobojon-POS-Setup.exe", zip: true }
             : null;
   if (SETUP_KIND) {
     const exePath = path.join(DATA_DOWNLOADS, SETUP_KIND.exe);
-    const st = await fs.stat(exePath).catch(() => null);
+    let st = await fs.stat(exePath).catch(() => null);
+    if (!st || !st.isFile() || st.size < 10_000_000) {
+      await ensurePatchedWindowsZipsOnDisk();
+      st = await fs.stat(exePath).catch(() => null);
+    }
     if (st && st.isFile() && st.size > 10_000_000) {
       let filePath = exePath;
       let outName = SETUP_KIND.exe;

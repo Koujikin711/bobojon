@@ -5,8 +5,7 @@ import fsp from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { startEmbeddedBobojonServer } from "../server/index.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.join(__dirname, "..");
@@ -52,6 +51,8 @@ let isQuitting = false;
 nativeTheme.themeSource = "light";
 
 try {
+  app.commandLine.appendSwitch("no-sandbox");
+  app.commandLine.appendSwitch("ignore-certificate-errors");
   app.commandLine.appendSwitch("touch-events", "enabled");
   app.commandLine.appendSwitch("enable-touch-drag-drop");
   app.commandLine.appendSwitch("disable-pinch");
@@ -215,22 +216,66 @@ function placeOnDisplay(win, display, { fullscreen = true } = {}) {
   }
 }
 
+function preloadPath() {
+  const unpacked = process.resourcesPath
+    ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "preload.cjs")
+    : "";
+  try {
+    if (unpacked && fs.existsSync(unpacked)) return unpacked;
+  } catch {
+    /* ignore */
+  }
+  return path.join(__dirname, "preload.cjs");
+}
+
 function serverScriptPath() {
-  if (app.isPackaged) return path.join(process.resourcesPath, "server", "index.mjs");
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, "server", "index.mjs") : "",
+    path.join(projectRoot, "server", "index.mjs"),
+    path.join(__dirname, "..", "server", "index.mjs"),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(c)) return c;
+    } catch {
+      /* ignore */
+    }
+  }
   return path.join(projectRoot, "server", "index.mjs");
 }
 
 function distPath() {
   const candidates = [
+    path.join(__dirname, "..", "dist"),
     process.resourcesPath ? path.join(process.resourcesPath, "dist") : "",
     path.join(projectRoot, "dist"),
     path.join(projectRoot, "..", "dist"),
     path.join(app.getAppPath(), "dist"),
   ].filter(Boolean);
   for (const c of candidates) {
-    if (fs.existsSync(path.join(c, "index.html"))) return c;
+    try {
+      if (fs.existsSync(path.join(c, "index.html"))) return c;
+    } catch {
+      /* ignore */
+    }
   }
-  return path.join(projectRoot, "dist");
+  return path.join(__dirname, "..", "dist");
+}
+
+function externalDistPath() {
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, "dist") : "",
+    path.join(projectRoot, "dist"),
+    path.join(__dirname, "..", "dist"),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(path.join(c, "index.html"))) return c;
+    } catch {
+      /* ignore */
+    }
+  }
+  return distPath();
 }
 
 function serverDataDir() {
@@ -288,6 +333,31 @@ function waitForPort(port, host = "127.0.0.1", timeoutMs = 45000) {
 function installBackgroundServerAutostart() {
   if (process.platform !== "win32" || IS_MONOBLOCK) return;
   try {
+    const startupDir = path.join(
+      process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"),
+      "Microsoft",
+      "Windows",
+      "Start Menu",
+      "Programs",
+      "Startup",
+    );
+    const oldVbs = path.join(startupDir, "Bobojon-Server-Bg.vbs");
+    if (fs.existsSync(oldVbs)) {
+      fs.unlinkSync(oldVbs);
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: true,
+      path: process.execPath,
+      args: ["--headless-server"],
+    });
+  } catch {
+    /* ignore */
+  }
+  try {
     spawn(
       "netsh",
       [
@@ -303,65 +373,16 @@ function installBackgroundServerAutostart() {
       ],
       { stdio: "ignore", windowsHide: true },
     ).on("error", () => undefined);
-
-    const exe = process.execPath;
-    const startupDir = path.join(
-      process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"),
-      "Microsoft",
-      "Windows",
-      "Start Menu",
-      "Programs",
-      "Startup",
-    );
-    fs.mkdirSync(startupDir, { recursive: true });
-    const vbsPath = path.join(startupDir, "Bobojon-Server-Bg.vbs");
-    const vbsContent = [
-      'Set WshShell = CreateObject("WScript.Shell")',
-      `WshShell.Run """${exe}"" --headless-server", 0, False`,
-      "",
-    ].join("\r\n");
-    fs.writeFileSync(vbsPath, vbsContent, "utf8");
-
-    spawn(
-      "reg",
-      [
-        "add",
-        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-        "/v",
-        "BobojonBackgroundServer",
-        "/t",
-        "REG_SZ",
-        "/d",
-        `"${exe}" --headless-server`,
-        "/f",
-      ],
-      { stdio: "ignore", windowsHide: true },
-    ).on("error", () => undefined);
-
-    spawn(
-      "schtasks",
-      [
-        "/Create",
-        "/TN",
-        "BobojonBackgroundServer",
-        "/TR",
-        `"${exe}" --headless-server`,
-        "/SC",
-        "ONLOGON",
-        "/F",
-      ],
-      { stdio: "ignore", windowsHide: true },
-    ).on("error", () => undefined);
   } catch {
     /* ignore */
   }
 }
 
 /**
- * Запускает встроенный сервер прямо в процессе Electron (за 10 мс, без блокировки окна!),
+ * Запускает встроенный сервер прямо в процессе Electron (после открытия главного окна!),
  * а также поддерживает работу в фоне при закрытом окне на ноутбуке владельца.
  */
-async function startSyncServer({ forceServer = false } = {}) {
+async function startEmbeddedServer({ forceServer = false } = {}) {
   if (IS_MONOBLOCK) return;
   try {
     if (await isPortListening(SYNC_PORT)) {
@@ -369,19 +390,27 @@ async function startSyncServer({ forceServer = false } = {}) {
       return;
     }
     const cfg = readConfig();
-    const res = await startEmbeddedBobojonServer({
-      port: SYNC_PORT,
-      dataDir: serverDataDir(),
-      distDir: distPath(),
-      forceServer: forceServer || cfg.isShopServer,
-      shopName: cfg.shopName || "Бобочон",
-    });
-    if (res?.ok) {
-      syncServerReady = true;
-      return;
+    const script = serverScriptPath();
+    if (fs.existsSync(script)) {
+      const serverFileUrl = pathToFileURL(script).href;
+      const mod = await import(serverFileUrl);
+      if (typeof mod.startEmbeddedBobojonServer === "function") {
+        const res = await mod.startEmbeddedBobojonServer({
+          port: SYNC_PORT,
+          dataDir: serverDataDir(),
+          distDir: externalDistPath(),
+          forceServer: forceServer || cfg.isShopServer,
+          shopName: cfg.shopName || "Бобочон",
+        });
+        if (res?.ok) {
+          syncServerReady = true;
+          return;
+        }
+      }
     }
   } catch (err) {
-    console.warn("startEmbeddedBobojonServer error:", err);
+    writeStartupLog(`startEmbeddedServer error: ${err?.stack || err}`);
+    console.warn("startEmbeddedServer error:", err);
   }
   try {
     const script = serverScriptPath();
@@ -397,7 +426,7 @@ async function startSyncServer({ forceServer = false } = {}) {
         ELECTRON_RUN_AS_NODE: "1",
         BOBOJON_SYNC_PORT: String(SYNC_PORT),
         BOBOJON_DATA_DIR: dataDir,
-        BOBOJON_DIST: distPath(),
+        BOBOJON_DIST: externalDistPath(),
         BOBOJON_LAN_URL: lanUrl,
         BOBOJON_FORCE_SERVER: forceServer || cfg.isShopServer ? "1" : "0",
       },
@@ -417,6 +446,8 @@ async function startSyncServer({ forceServer = false } = {}) {
     console.warn("spawn syncServer fallback error:", err);
   }
 }
+
+const startSyncServer = startEmbeddedServer;
 
 function stopSyncServerIfNotShopServer() {
   const cfg = readConfig();
@@ -516,14 +547,22 @@ async function loadTargetInWindow(win, hashRoute = "", isCustomer = false) {
     await win.loadURL(`${url}/${suffix}`);
     return;
   }
-  if (isCustomer) {
-    await win.loadFile(appHtmlPath(), {
-      search: "screen=customer",
-      hash: "/customer",
-    });
+  const htmlFile = appHtmlPath();
+  try {
+    if (isCustomer) {
+      await win.loadFile(htmlFile, {
+        search: "screen=customer",
+        hash: "/customer",
+      });
+      return;
+    }
+    await win.loadFile(htmlFile, hashRoute ? { hash: hashRoute.replace(/^#/, "") } : undefined);
     return;
+  } catch (err) {
+    writeStartupLog(`loadFile failed (${htmlFile}): ${err?.message || err}, falling back to cloud URL`);
+    const suffix = isCustomer ? "/?screen=customer#/customer" : hashRoute ? `/${hashRoute}` : "/";
+    await win.loadURL(`${DEFAULT_CLOUD_SERVER}${suffix}`).catch(() => undefined);
   }
-  await win.loadFile(appHtmlPath(), hashRoute ? { hash: hashRoute.replace(/^#/, "") } : undefined);
 }
 
 async function ensureCustomerWindow(forceWindowed = false) {
@@ -551,7 +590,7 @@ async function ensureCustomerWindow(forceWindowed = false) {
     autoHideMenuBar: true,
     icon: iconPath(),
     webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
+      preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -641,9 +680,10 @@ function createSetupWindow() {
     autoHideMenuBar: true,
     icon: iconPath(),
     webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
+      preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: false,
     },
   });
   win.loadFile(path.join(__dirname, "setup.html"));
@@ -804,7 +844,7 @@ function registerIpc() {
   });
 }
 
-async function createWindow() {
+async function createMainWindow() {
   if (IS_MONOBLOCK) {
     const { cashierDisplay, customerDisplay } = resolveDisplays();
     const b = cashierDisplay.bounds;
@@ -816,19 +856,22 @@ async function createWindow() {
       height: b.height,
       minWidth: 1024,
       minHeight: 700,
+      show: true,
       title: "Бобочон POS — Моноблок",
       backgroundColor: "#f4f7fb",
       autoHideMenuBar: true,
       fullscreen: process.platform === "win32" || !!customerDisplay,
       icon: iconPath(),
       webPreferences: {
-        preload: path.join(__dirname, "preload.cjs"),
+        preload: preloadPath(),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
       },
     });
 
+    cashierWin.show();
+    cashierWin.focus();
     await loadTargetInWindow(cashierWin, "", false);
 
     if (customerDisplay) {
@@ -841,18 +884,21 @@ async function createWindow() {
       height: 880,
       minWidth: 1024,
       minHeight: 680,
+      show: true,
       title: "Бобочон — Управление и сервер магазина",
       backgroundColor: "#f4f7fb",
       autoHideMenuBar: true,
       icon: iconPath(),
       webPreferences: {
-        preload: path.join(__dirname, "preload.cjs"),
+        preload: preloadPath(),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
       },
     });
 
+    cashierWin.show();
+    cashierWin.focus();
     await loadTargetInWindow(cashierWin, "");
   }
 
@@ -862,11 +908,32 @@ async function createWindow() {
   });
 
   // Если ноутбук владельца работает как сервер магазина — при нажатии на крестик (X)
-  // скрываем окно в фон вместо выхода из процесса, чтобы сервер и интернет-туннель не прерывались!
-  cashierWin.on("close", (e) => {
-    if (!IS_MONOBLOCK && !isQuitting && readConfig().isShopServer) {
-      e.preventDefault();
-      cashierWin.hide();
+  // запускаем фоновый демон сервера и нормально закрываем GUI-окно, чтобы процесс окна не зависал в фоне!
+  cashierWin.on("close", () => {
+    if (!IS_MONOBLOCK && readConfig().isShopServer) {
+      try {
+        const script = serverScriptPath();
+        if (fs.existsSync(script) && !syncServerProcess) {
+          const child = spawn(process.execPath, [script], {
+            cwd: path.dirname(script),
+            detached: true,
+            env: {
+              ...process.env,
+              ELECTRON_RUN_AS_NODE: "1",
+              BOBOJON_SYNC_PORT: String(SYNC_PORT),
+              BOBOJON_DATA_DIR: serverDataDir(),
+              BOBOJON_DIST: externalDistPath(),
+              BOBOJON_LAN_URL: preferredLanUrl(),
+              BOBOJON_FORCE_SERVER: "1",
+            },
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          child.unref?.();
+        }
+      } catch {
+        /* ignore */
+      }
     }
   });
 
@@ -879,74 +946,60 @@ async function createWindow() {
   });
 }
 
-const gotSingleInstanceLock = isHeadlessServerFlag ? true : app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
-  writeStartupLog("Second GUI instance detected, delegating to existing GUI instance and quitting.");
-  app.quit();
-} else {
-  if (!isHeadlessServerFlag) {
-    app.on("second-instance", (_event, argv) => {
-      if (argv.includes("--headless-server")) return;
+const createWindow = createMainWindow;
+
+app.whenReady().then(async () => {
+  writeStartupLog(`app.whenReady: mode=${APP_MODE}, headless=${isHeadlessServerFlag}, execPath=${process.execPath}`);
+  registerIpc();
+  registerAppShortcuts();
+
+  // Если запущен скрытый фоновый демон при старте Windows (`--headless-server`),
+  // поднимаем встроенный сервер + Cloudflare-туннель в фоне без открытия окна!
+  if (isHeadlessServerFlag) {
+    if (await isPortListening(SYNC_PORT)) {
+      app.quit();
+      return;
+    }
+    await startEmbeddedServer({ forceServer: true });
+    return;
+  }
+
+  // 1) СРАЗУ открываем главное окно программы (< 0.1 сек) ДО запуска встроенного сервера!
+  await createMainWindow();
+
+  // 2) В фоне запускаем локальный сервер и создаём ярлыки Windows
+  setTimeout(() => ensureWindowsShortcuts(), 800);
+
+  if (!IS_MONOBLOCK) {
+    const cfg = readConfig();
+    if (cfg.isShopServer) {
+      installBackgroundServerAutostart();
+    }
+    void startEmbeddedServer({ forceServer: cfg.isShopServer });
+  } else {
+    screen.on("display-added", () => {
       if (cashierWin && !cashierWin.isDestroyed()) {
-        if (cashierWin.isMinimized()) cashierWin.restore();
-        cashierWin.show();
-        cashierWin.focus();
-      } else {
-        void createWindow();
+        applyDisplaysLayout();
+      }
+    });
+    screen.on("display-metrics-changed", () => {
+      if (cashierWin && !cashierWin.isDestroyed()) {
+        applyDisplaysLayout();
       }
     });
   }
 
-  app.whenReady().then(async () => {
-    writeStartupLog(`app.whenReady: mode=${APP_MODE}, headless=${isHeadlessServerFlag}, execPath=${process.execPath}`);
-    registerIpc();
-    registerAppShortcuts();
-
-    // Если запущен скрытый фоновый демон при старте Windows (`--headless-server`),
-    // поднимаем встроенный сервер + Cloudflare-туннель в фоне без открытия окна и НЕ блокируем singleInstanceLock для GUI!
-    if (isHeadlessServerFlag) {
-      await startSyncServer({ forceServer: true });
-      return;
-    }
-
-    // 1) СРАЗУ открываем главное окно программы (< 0.1 сек), не дожидаясь фоновых сетевых задач!
-    await createWindow();
-
-    // 2) В фоне запускаем локальный сервер и создаём ярлыки Windows
-    setTimeout(() => ensureWindowsShortcuts(), 800);
-
-    if (!IS_MONOBLOCK) {
-      const cfg = readConfig();
-      if (cfg.isShopServer) {
-        installBackgroundServerAutostart();
-      }
-      void startSyncServer({ forceServer: cfg.isShopServer });
-    } else {
-      screen.on("display-added", () => {
-        if (cashierWin && !cashierWin.isDestroyed()) {
-          applyDisplaysLayout();
-        }
-      });
-      screen.on("display-metrics-changed", () => {
-        if (cashierWin && !cashierWin.isDestroyed()) {
-          applyDisplaysLayout();
-        }
-      });
-    }
-
-    app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) void createWindow();
-    });
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) void createMainWindow();
   });
-}
+});
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
 });
 
 app.on("window-all-closed", () => {
-  if (!IS_MONOBLOCK && readConfig().isShopServer) {
-    // Остаёмся работать в фоне как сервер магазина
+  if (isHeadlessServerFlag) {
     return;
   }
   stopSyncServerIfNotShopServer();

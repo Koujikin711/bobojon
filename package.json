@@ -56,28 +56,30 @@
       "output": "release",
       "buildResources": "build"
     },
-    "asar": false,
+    "asar": true,
+    "asarUnpack": [
+      "electron/preload.cjs"
+    ],
     "files": [
       "dist/**/*",
       "!dist/downloads/*.zip",
       "!dist/downloads/*.exe",
+      "!dist/downloads/*.cmd",
       "electron/**/*",
       "server/**/*",
+      "!server/*.tar.gz",
+      "!server/*.bin",
       "package.json",
       "!node_modules/**/*"
     ],
     "extraResources": [
       {
         "from": "server",
-        "to": "server"
-      },
-      {
-        "from": "dist",
-        "to": "dist",
+        "to": "server",
         "filter": [
           "**/*",
-          "!downloads/*.zip",
-          "!downloads/*.exe"
+          "!*.tar.gz",
+          "!*.bin"
         ]
       }
     ],
