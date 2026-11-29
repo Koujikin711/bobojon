@@ -24,7 +24,6 @@ if not exist "%TARGET%" mkdir "%TARGET%"
 if exist "%SRC%Bobojon.exe" goto :copy_root
 if exist "%SRC%Bobojon-win32-x64\Bobojon.exe" goto :copy_sub1
 if exist "%SRC%win-unpacked\Bobojon.exe" goto :copy_sub2
-if exist "%EXE%" goto :configure_and_run
 goto :download_zip
 
 :copy_root

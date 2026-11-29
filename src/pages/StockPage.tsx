@@ -35,7 +35,7 @@ export function StockPage() {
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return products.filter((p) => p.active && (!s || p.name.toLowerCase().includes(s)));
+    return products.filter((p) => p.active && !p.name.includes("\uFFFD") && (!s || p.name.toLowerCase().includes(s)));
   }, [products, q]);
 
   async function doWriteOff() {

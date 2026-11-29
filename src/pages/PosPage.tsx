@@ -61,8 +61,9 @@ export function PosPage() {
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
-    if (!s) return products.slice(0, 80);
-    return products
+    const clean = products.filter((p) => !p.name.includes("\uFFFD"));
+    if (!s) return clean.slice(0, 80);
+    return clean
       .filter(
         (p) =>
           p.name.toLowerCase().includes(s) ||
@@ -284,9 +285,22 @@ export function PosPage() {
           </div>
         </div>
 
-        <div className="card stack">
-          <h2>Чек</h2>
-          <div style={{ maxHeight: 320, overflow: "auto" }}>
+        <div className="card stack pos-receipt-card">
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h2 style={{ margin: 0 }}>Чек ({cart.length})</h2>
+            {cart.length > 0 && (
+              <div className="row" style={{ gap: 6 }}>
+                <button className="btn secondary" type="button" onClick={() => setCart([])} style={{ minHeight: 34, padding: "0 10px", fontSize: 13 }}>
+                  Очистить
+                </button>
+                <button className="btn" type="button" disabled={!cart.length || busy} onClick={checkout} style={{ minHeight: 34, padding: "0 12px", fontSize: 13 }}>
+                  ✓ Оформить ({formatMoney(total)})
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="pos-cart-scroll">
             <table className="table">
               <thead>
                 <tr>
@@ -297,94 +311,131 @@ export function PosPage() {
                 </tr>
               </thead>
               <tbody>
-                {cart.map((l) => (
-                  <tr key={`${l.productId}-${l.location}`}>
-                    <td>
-                      {l.name}
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        {l.location === "shop" ? "дукон" : "склад"} · {formatMoney(l.price)}
-                      </div>
-                    </td>
-                    <td>
-                      <NumberField
-                        style={{ width: 72 }}
-                        placeholder="Кол"
-                        value={qtyDraft[lineKey(l)] ?? formatNumInput(l.qty)}
-                        onChange={(raw) => {
-                          const key = lineKey(l);
-                          setQtyDraft((d) => ({ ...d, [key]: raw }));
-                          const n = numOr(raw, 0);
-                          if (raw !== "" && n > 0) setQty(l.productId, l.location, n);
-                        }}
-                      />
-                    </td>
-                    <td>{formatMoney(l.qty * l.price)}</td>
-                    <td>
-                      <button
-                        className="btn secondary"
-                        type="button"
-                        onClick={() => setQty(l.productId, l.location, 0)}
-                        style={{ padding: "4px 8px" }}
-                      >
-                        ×
-                      </button>
+                {cart.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="muted" style={{ textAlign: "center", padding: "18px 8px" }}>
+                      Нажмите на товар слева, чтобы добавить в чек
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  cart.map((l) => (
+                    <tr key={`${l.productId}-${l.location}`}>
+                      <td>
+                        {l.name}
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          {l.location === "shop" ? "дукон" : "склад"} · {formatMoney(l.price)}
+                        </div>
+                      </td>
+                      <td>
+                        <NumberField
+                          style={{ width: 72 }}
+                          placeholder="Кол"
+                          value={qtyDraft[lineKey(l)] ?? formatNumInput(l.qty)}
+                          onChange={(raw) => {
+                            const key = lineKey(l);
+                            setQtyDraft((d) => ({ ...d, [key]: raw }));
+                            const n = numOr(raw, 0);
+                            if (raw !== "" && n > 0) setQty(l.productId, l.location, n);
+                          }}
+                        />
+                      </td>
+                      <td>{formatMoney(l.qty * l.price)}</td>
+                      <td>
+                        <button
+                          className="btn secondary"
+                          type="button"
+                          onClick={() => setQty(l.productId, l.location, 0)}
+                          style={{ padding: "4px 8px" }}
+                        >
+                          ×
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
 
-          <label className="stack" style={{ gap: 4 }}>
-            <span className="muted">Скидка (сомони)</span>
-            <NumberField placeholder="Сумма скидки" value={discount} onChange={setDiscount} />
-          </label>
-
-          <div className="row">
-            {(["cash", "card", "debt", "mixed"] as const).map((m) => (
-              <button key={m} type="button" className={`btn ${pay === m ? "" : "secondary"}`} onClick={() => setPay(m)}>
-                {m === "cash" ? "Нал" : m === "card" ? "Карта" : m === "debt" ? "Долг" : "Смесь"}
-              </button>
-            ))}
-          </div>
-
-          {(pay === "debt" || pay === "mixed") && (
-            <select className="select" value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
-              <option value="">Выберите клиента…</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} (долг {formatMoney(c.balance)})
-                </option>
-              ))}
-            </select>
-          )}
-
-          {pay === "mixed" && (
-            <div className="row">
-              <label className="stack" style={{ flex: 1, gap: 4 }}>
-                <span className="muted" style={{ fontSize: 12 }}>Наличными</span>
-                <NumberField placeholder="Сумма нал" value={cashAmount} onChange={setCashAmount} />
+          <div className="pos-checkout-footer stack" style={{ gap: 8 }}>
+            <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
+              <label className="stack" style={{ gap: 3, width: 130, flexShrink: 0 }}>
+                <span className="muted" style={{ fontSize: 12 }}>Скидка (сом.)</span>
+                <NumberField placeholder="0" value={discount} onChange={setDiscount} />
               </label>
-              <label className="stack" style={{ flex: 1, gap: 4 }}>
-                <span className="muted" style={{ fontSize: 12 }}>Картой</span>
-                <NumberField placeholder="Сумма карта" value={cardAmount} onChange={setCardAmount} />
-              </label>
-              <label className="stack" style={{ flex: 1, gap: 4 }}>
-                <span className="muted" style={{ fontSize: 12 }}>В долг</span>
-                <NumberField placeholder="Сумма долг" value={debtAmount} onChange={setDebtAmount} />
-              </label>
+              <div className="row" style={{ gap: 6, flex: 1 }}>
+                {(["cash", "card", "debt", "mixed"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`btn ${pay === m ? "" : "secondary"}`}
+                    style={{ flex: 1, padding: "0 8px", minHeight: 40, fontSize: 13 }}
+                    onClick={() => setPay(m)}
+                  >
+                    {m === "cash" ? "Нал" : m === "card" ? "Карта" : m === "debt" ? "Долг" : "Смесь"}
+                  </button>
+                ))}
+              </div>
             </div>
-          )}
 
-          <div style={{ fontSize: 28, fontWeight: 800 }}>Итого: {formatMoney(total)}</div>
-          {msg && <div className="muted">{msg}</div>}
-          <div className="row">
-            <button className="btn secondary" type="button" onClick={() => setCart([])}>
-              Очистить
-            </button>
-            <button className="btn" type="button" disabled={!cart.length || busy} onClick={checkout}>
-              Оформить
-            </button>
+            {(pay === "debt" || pay === "mixed") && (
+              <select className="select" value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
+                <option value="">Выберите клиента…</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} (долг {formatMoney(c.balance)})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {pay === "mixed" && (
+              <div className="row" style={{ gap: 6 }}>
+                <label className="stack" style={{ flex: 1, gap: 2 }}>
+                  <span className="muted" style={{ fontSize: 11 }}>Наличными</span>
+                  <NumberField placeholder="Сумма нал" value={cashAmount} onChange={setCashAmount} />
+                </label>
+                <label className="stack" style={{ flex: 1, gap: 2 }}>
+                  <span className="muted" style={{ fontSize: 11 }}>Картой</span>
+                  <NumberField placeholder="Сумма карта" value={cardAmount} onChange={setCardAmount} />
+                </label>
+                <label className="stack" style={{ flex: 1, gap: 2 }}>
+                  <span className="muted" style={{ fontSize: 11 }}>В долг</span>
+                  <NumberField placeholder="Сумма долг" value={debtAmount} onChange={setDebtAmount} />
+                </label>
+              </div>
+            )}
+
+            {msg && <div className="msg">{msg}</div>}
+
+            <div
+              className="row"
+              style={{
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+                paddingTop: 6,
+                borderTop: "1px solid var(--line)",
+              }}
+            >
+              <div style={{ fontSize: 24, fontWeight: 800, lineHeight: 1.1 }}>
+                Итого: <span style={{ color: "var(--cyan)" }}>{formatMoney(total)}</span>
+              </div>
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn secondary" type="button" onClick={() => setCart([])} style={{ minHeight: 46, padding: "0 14px" }}>
+                  Очистить
+                </button>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={!cart.length || busy}
+                  onClick={checkout}
+                  style={{ minHeight: 46, padding: "0 20px", fontSize: 16 }}
+                >
+                  {busy ? "Печать…" : "✓ Оформить чек"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>

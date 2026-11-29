@@ -120,6 +120,13 @@ export async function ensureSeed(): Promise<void> {
     }
   }
 
+  // Очищаем возможные битые записи с \uFFFD из старого кэша браузера
+  const allProds = await db.products.toArray();
+  const badIds = allProds.filter((p) => !p.name || p.name.includes("\uFFFD")).map((p) => p.id);
+  if (badIds.length > 0) {
+    await db.products.bulkDelete(badIds);
+  }
+
   // Загружаем базовый прайс из Excel только если в базе ещё нет товаров
   const productCount = await db.products.count();
   if (productCount === 0) {

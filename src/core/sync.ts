@@ -52,7 +52,44 @@ export function canBecomeServer(role?: Role | string | null): boolean {
 function recTime(item: unknown): number {
   if (!item || typeof item !== "object") return 0;
   const r = item as Record<string, unknown>;
-  return Number(r.closedAt || r.updatedAt || r.revisedAt || r.createdAt || 0);
+  const raw = Number(r.closedAt || r.updatedAt || r.revisedAt || r.createdAt || 0);
+  if (raw >= 1795800000000 && raw <= 1795900000000) return 1700000000000;
+  return raw;
+}
+
+function hasReplacementChar(s: unknown): boolean {
+  return typeof s === "string" && s.includes("\uFFFD");
+}
+
+function repairUnit(u: unknown, fallback = "штук"): string {
+  if (!u || typeof u !== "string") return fallback;
+  if (!u.includes("\uFFFD")) return u;
+  const low = u.toLowerCase();
+  if (/пач|ачк/.test(low)) return "пачка";
+  if (/дон|д.*н/.test(low)) return "дона";
+  if (/рул|р.*он/.test(low)) return "рулон";
+  if (/мет|ме.*р/.test(low)) return "метр";
+  if (/шту|шу|тук|^ш.*к$/.test(low)) return "штук";
+  return fallback;
+}
+
+function sanitizeProduct(raw: unknown): Product | null {
+  if (!raw || typeof raw !== "object") return null;
+  const p = raw as Product;
+  const name = String(p.name || "").trim();
+  if (!name || hasReplacementChar(name)) return null;
+  const unit = repairUnit(p.unit, "штук");
+  const saleUnit = p.saleUnit ? repairUnit(p.saleUnit, unit) : undefined;
+  const createdAt = recTime({ createdAt: p.createdAt }) || 1700000000000;
+  const updatedAt = recTime({ updatedAt: p.updatedAt }) || createdAt;
+  return {
+    ...p,
+    name,
+    unit,
+    ...(saleUnit ? { saleUnit } : {}),
+    createdAt,
+    updatedAt,
+  };
 }
 
 function mergeById<T extends { id?: string }>(a: unknown[] = [], b: unknown[] = []): T[] {
@@ -94,9 +131,9 @@ function mergeUsers(a: unknown[] = [], b: unknown[] = []): User[] {
 function mergeProducts(a: unknown[] = [], b: unknown[] = []): Product[] {
   const byKey = new Map<string, Product>();
   for (const raw of [...a, ...b]) {
-    if (!raw || typeof raw !== "object") continue;
-    const p = raw as Product;
-    const key = String(p.name || p.id || "").trim().toLowerCase();
+    const p = sanitizeProduct(raw);
+    if (!p) continue;
+    const key = String(p.name || p.id || "").trim().replace(/\s+/g, " ").toLowerCase();
     if (!key) continue;
     const prev = byKey.get(key);
     if (!prev) {
@@ -113,6 +150,7 @@ function mergePartners(a: unknown[] = [], b: unknown[] = []): Partner[] {
   for (const raw of [...a, ...b]) {
     if (!raw || typeof raw !== "object") continue;
     const p = raw as Partner;
+    if (hasReplacementChar(p.name)) continue;
     const key = String(p.id || `${p.type}:${(p.name || "").trim().toLowerCase()}`);
     const prev = byKey.get(key);
     if (!prev || recTime(p) >= recTime(prev)) {
@@ -146,26 +184,26 @@ function mergeSettings(a: unknown[] = [], b: unknown[] = []): AppSettings[] {
 }
 
 export function mergeSnapshots(base: SnapshotPayload | null | undefined, incoming: SnapshotPayload | null | undefined): SnapshotPayload {
-  if (!base) return incoming as SnapshotPayload;
-  if (!incoming) return base;
+  const b = base || ({} as Partial<SnapshotPayload>);
+  const inc = incoming || ({} as Partial<SnapshotPayload>);
   return {
-    users: mergeUsers(base.users, incoming.users),
-    products: mergeProducts(base.products, incoming.products),
-    partners: mergePartners(base.partners, incoming.partners),
-    sales: mergeById(base.sales, incoming.sales),
-    stockMoves: mergeById(base.stockMoves, incoming.stockMoves),
-    receipts: mergeById(base.receipts, incoming.receipts),
-    inventories: mergeById(base.inventories, incoming.inventories),
-    debtTx: mergeById(base.debtTx, incoming.debtTx),
-    settings: mergeSettings(base.settings, incoming.settings),
-    audit: mergeById(base.audit, incoming.audit),
+    users: mergeUsers(b.users, inc.users),
+    products: mergeProducts(b.products, inc.products),
+    partners: mergePartners(b.partners, inc.partners),
+    sales: mergeById(b.sales, inc.sales),
+    stockMoves: mergeById(b.stockMoves, inc.stockMoves),
+    receipts: mergeById(b.receipts, inc.receipts),
+    inventories: mergeById(b.inventories, inc.inventories),
+    debtTx: mergeById(b.debtTx, inc.debtTx),
+    settings: mergeSettings(b.settings, inc.settings),
+    audit: mergeById(b.audit, inc.audit),
   };
 }
 
 export async function buildSnapshot(): Promise<{ revisedAt: number; payload: SnapshotPayload }> {
   const settings = await db.settings.get("main");
   const revisedAt = settings?.revisedAt ?? Date.now();
-  const payload: SnapshotPayload = {
+  const rawPayload: SnapshotPayload = {
     users: await db.users.toArray(),
     products: await db.products.toArray(),
     partners: await db.partners.toArray(),
@@ -177,12 +215,33 @@ export async function buildSnapshot(): Promise<{ revisedAt: number; payload: Sna
     settings: await db.settings.toArray(),
     audit: await db.audit.toArray(),
   };
-  return { revisedAt, payload };
+  return { revisedAt, payload: mergeSnapshots(null, rawPayload) };
+}
+
+async function syncTableDiff<T extends { id: string }>(
+  table: { toArray: () => Promise<T[]>; bulkDelete: (keys: string[]) => Promise<void>; bulkPut: (items: T[]) => Promise<unknown> },
+  incoming: unknown[] | undefined,
+): Promise<void> {
+  const list = (incoming || []) as T[];
+  const existing = await table.toArray();
+  const existingMap = new Map(existing.map((item) => [item.id, JSON.stringify(item)]));
+  const incomingIds = new Set(list.map((item) => item.id));
+
+  const toDelete = existing.filter((item) => !incomingIds.has(item.id)).map((item) => item.id);
+  const toPut = list.filter((item) => existingMap.get(item.id) !== JSON.stringify(item));
+
+  if (toDelete.length > 0) {
+    await table.bulkDelete(toDelete);
+  }
+  if (toPut.length > 0) {
+    await table.bulkPut(toPut);
+  }
 }
 
 export async function applySnapshot(payload: SnapshotPayload, revisedAt: number, mergeWithLocal = true): Promise<void> {
+  const cleanedIncoming = mergeSnapshots(null, payload);
   const localSnap = mergeWithLocal ? (await buildSnapshot()).payload : null;
-  const finalPayload = localSnap ? mergeSnapshots(localSnap, payload) : payload;
+  const finalPayload = localSnap ? mergeSnapshots(localSnap, cleanedIncoming) : cleanedIncoming;
 
   await db.transaction(
     "rw",
@@ -199,32 +258,20 @@ export async function applySnapshot(payload: SnapshotPayload, revisedAt: number,
       db.audit,
     ],
     async () => {
-      await Promise.all([
-        db.users.clear(),
-        db.products.clear(),
-        db.partners.clear(),
-        db.sales.clear(),
-        db.stockMoves.clear(),
-        db.receipts.clear(),
-        db.inventories.clear(),
-        db.debtTx.clear(),
-        db.settings.clear(),
-        db.audit.clear(),
-      ]);
-      if (finalPayload.users?.length) await db.users.bulkPut(finalPayload.users as never[]);
-      if (finalPayload.products?.length) await db.products.bulkPut(finalPayload.products as never[]);
-      if (finalPayload.partners?.length) await db.partners.bulkPut(finalPayload.partners as never[]);
-      if (finalPayload.sales?.length) await db.sales.bulkPut(finalPayload.sales as never[]);
-      if (finalPayload.stockMoves?.length) await db.stockMoves.bulkPut(finalPayload.stockMoves as never[]);
-      if (finalPayload.receipts?.length) await db.receipts.bulkPut(finalPayload.receipts as never[]);
-      if (finalPayload.inventories?.length) await db.inventories.bulkPut(finalPayload.inventories as never[]);
-      if (finalPayload.debtTx?.length) await db.debtTx.bulkPut(finalPayload.debtTx as never[]);
-      if (finalPayload.settings?.length) await db.settings.bulkPut(finalPayload.settings as never[]);
-      if (finalPayload.audit?.length) await db.audit.bulkPut(finalPayload.audit as never[]);
+      await syncTableDiff(db.users, finalPayload.users);
+      await syncTableDiff(db.products, finalPayload.products);
+      await syncTableDiff(db.partners, finalPayload.partners);
+      await syncTableDiff(db.sales, finalPayload.sales);
+      await syncTableDiff(db.stockMoves, finalPayload.stockMoves);
+      await syncTableDiff(db.receipts, finalPayload.receipts);
+      await syncTableDiff(db.inventories, finalPayload.inventories);
+      await syncTableDiff(db.debtTx, finalPayload.debtTx);
+      await syncTableDiff(db.settings, finalPayload.settings);
+      await syncTableDiff(db.audit, finalPayload.audit);
 
       const main = await db.settings.get("main");
-      if (main) {
-        main.revisedAt = Math.max(main.revisedAt || 0, revisedAt || 0);
+      if (main && revisedAt && (main.revisedAt || 0) < revisedAt) {
+        main.revisedAt = revisedAt;
         await db.settings.put(main);
       }
     },
@@ -493,8 +540,9 @@ export async function pullSync(baseUrl?: string): Promise<{ ok: boolean; message
 
 let syncInFlight = false;
 let lastDiscoveryCheck = 0;
+let localDirty = false;
 
-export async function syncNow(): Promise<void> {
+export async function syncNow(forcePush = false): Promise<void> {
   if (syncInFlight) return;
   syncInFlight = true;
   try {
@@ -510,7 +558,10 @@ export async function syncNow(): Promise<void> {
     }
 
     await pullSync(currentUrl);
-    await pushSync(defaultSyncUrl((await db.settings.get("main"))?.syncUrl));
+    if (forcePush || localDirty) {
+      localDirty = false;
+      await pushSync(defaultSyncUrl((await db.settings.get("main"))?.syncUrl));
+    }
   } catch {
     /* ignore background error */
   } finally {
@@ -534,15 +585,17 @@ export function startAutoSync(): () => void {
       .catch(() => undefined);
   }
 
-  void syncNow();
+  void syncNow(false);
 
   const interval = window.setInterval(() => {
-    void syncNow();
-  }, 6000);
+    void syncNow(false);
+  }, 8000);
 
   const onDbChange = () => {
+    localDirty = true;
     if (debounceTimer) window.clearTimeout(debounceTimer);
     debounceTimer = window.setTimeout(() => {
+      localDirty = false;
       void pushSync();
     }, 600);
   };

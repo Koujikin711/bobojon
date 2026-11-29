@@ -46,7 +46,63 @@ const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg", ".txt", "
 
 function recTime(item) {
   if (!item || typeof item !== "object") return 0;
-  return Number(item.closedAt || item.updatedAt || item.revisedAt || item.createdAt || 0);
+  const raw = Number(item.closedAt || item.updatedAt || item.revisedAt || item.createdAt || 0);
+  if (raw >= 1795800000000 && raw <= 1795900000000) return 1700000000000;
+  return raw;
+}
+
+function hasReplacementChar(s) {
+  return typeof s === "string" && s.includes("\uFFFD");
+}
+
+function repairUnit(u, fallback = "штук") {
+  if (!u || typeof u !== "string") return fallback;
+  if (!u.includes("\uFFFD")) return u;
+  const low = u.toLowerCase();
+  if (/пач|ачк/.test(low)) return "пачка";
+  if (/дон|д.*н/.test(low)) return "дона";
+  if (/рул|р.*он/.test(low)) return "рулон";
+  if (/мет|ме.*р/.test(low)) return "метр";
+  if (/шту|шу|тук|^ш.*к$/.test(low)) return "штук";
+  return fallback;
+}
+
+function sanitizeProduct(p) {
+  if (!p || typeof p !== "object") return null;
+  const name = String(p.name || "").trim();
+  if (!name || hasReplacementChar(name)) return null;
+  const unitHadCorrupt = hasReplacementChar(p.unit) || hasReplacementChar(p.saleUnit);
+  const unit = repairUnit(p.unit, "штук");
+  const saleUnit = p.saleUnit ? repairUnit(p.saleUnit, unit) : undefined;
+  const createdAt = recTime({ createdAt: p.createdAt }) || 1700000000000;
+  let updatedAt = recTime({ updatedAt: p.updatedAt }) || createdAt;
+  if (unitHadCorrupt) {
+    updatedAt = Math.max(updatedAt, Date.now());
+  }
+  return {
+    ...p,
+    name,
+    unit,
+    ...(saleUnit ? { saleUnit } : {}),
+    createdAt,
+    updatedAt,
+  };
+}
+
+async function readBodyUtf8(req, maxBytes = 40 * 1024 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      const err = new Error("too large");
+      err.code = 413;
+      throw err;
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 function mergeById(a = [], b = []) {
@@ -83,9 +139,10 @@ function mergeUsers(a = [], b = []) {
 
 function mergeProducts(a = [], b = []) {
   const byKey = new Map();
-  for (const p of [...a, ...b]) {
-    if (!p || typeof p !== "object") continue;
-    const key = String(p.name || p.id || "").trim().toLowerCase();
+  for (const raw of [...a, ...b]) {
+    const p = sanitizeProduct(raw);
+    if (!p) continue;
+    const key = String(p.name || p.id || "").trim().replace(/\s+/g, " ").toLowerCase();
     if (!key) continue;
     const prev = byKey.get(key);
     if (!prev) {
@@ -101,6 +158,7 @@ function mergePartners(a = [], b = []) {
   const byKey = new Map();
   for (const p of [...a, ...b]) {
     if (!p || typeof p !== "object") continue;
+    if (hasReplacementChar(p.name)) continue;
     const key = String(p.id || `${p.type}:${(p.name || "").trim().toLowerCase()}`);
     const prev = byKey.get(key);
     if (!prev || recTime(p) >= recTime(prev)) {
@@ -133,19 +191,20 @@ function mergeSettings(a = [], b = []) {
 }
 
 function mergeSnapshots(base, incoming) {
-  if (!base) return incoming;
-  if (!incoming) return base;
+  if (!base && !incoming) return null;
+  const b = base || {};
+  const inc = incoming || {};
   return {
-    users: mergeUsers(base.users, incoming.users),
-    products: mergeProducts(base.products, incoming.products),
-    partners: mergePartners(base.partners, incoming.partners),
-    sales: mergeById(base.sales, incoming.sales),
-    stockMoves: mergeById(base.stockMoves, incoming.stockMoves),
-    receipts: mergeById(base.receipts, incoming.receipts),
-    inventories: mergeById(base.inventories, incoming.inventories),
-    debtTx: mergeById(base.debtTx, incoming.debtTx),
-    settings: mergeSettings(base.settings, incoming.settings),
-    audit: mergeById(base.audit, incoming.audit),
+    users: mergeUsers(b.users, inc.users),
+    products: mergeProducts(b.products, inc.products),
+    partners: mergePartners(b.partners, inc.partners),
+    sales: mergeById(b.sales, inc.sales),
+    stockMoves: mergeById(b.stockMoves, inc.stockMoves),
+    receipts: mergeById(b.receipts, inc.receipts),
+    inventories: mergeById(b.inventories, inc.inventories),
+    debtTx: mergeById(b.debtTx, inc.debtTx),
+    settings: mergeSettings(b.settings, inc.settings),
+    audit: mergeById(b.audit, inc.audit),
   };
 }
 
@@ -161,7 +220,20 @@ async function ensure() {
 
 async function readSnap() {
   await ensure();
-  return JSON.parse(await fs.readFile(SNAPSHOT, "utf8"));
+  const snap = JSON.parse(await fs.readFile(SNAPSHOT, "utf8"));
+  if (snap?.payload?.products) {
+    const beforeLen = snap.payload.products.length;
+    const hadCorrupt = snap.payload.products.some(
+      (p) => hasReplacementChar(p?.name) || hasReplacementChar(p?.unit) || hasReplacementChar(p?.saleUnit) || (p?.updatedAt >= 1795800000000 && p?.updatedAt <= 1795900000000),
+    );
+    if (hadCorrupt) {
+      snap.payload = mergeSnapshots(null, snap.payload);
+      snap.revisedAt = Date.now();
+      await writeSnap(snap);
+      console.log(`Cleaned snapshot products: ${beforeLen} -> ${snap.payload.products.length}`);
+    }
+  }
+  return snap;
 }
 
 async function writeSnap(data) {
@@ -366,10 +438,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "POST" && url.pathname === "/api/system/tunnel-register") {
-    let raw = "";
-    for await (const chunk of req) raw += chunk;
     let body = {};
     try {
+      const raw = await readBodyUtf8(req, 1024 * 1024);
       body = JSON.parse(raw || "{}");
     } catch {
       /* ignore */
@@ -432,9 +503,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "POST" && url.pathname === "/server-redirect") {
-    let raw = "";
-    for await (const chunk of req) raw += chunk;
     try {
+      const raw = await readBodyUtf8(req, 1024 * 1024);
       const body = JSON.parse(raw || "{}");
       const prev = (await readRedirect()) || {};
       const saved = await writeRedirect({
@@ -462,23 +532,37 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "POST" && url.pathname === "/snapshot") {
-    let raw = "";
-    for await (const chunk of req) raw += chunk;
-    if (raw.length > 40 * 1024 * 1024) {
-      await sendJson(req, res, 413, { ok: false, error: "too large" });
-      return;
-    }
     try {
+      const raw = await readBodyUtf8(req, 40 * 1024 * 1024);
       const body = JSON.parse(raw || "{}");
       const current = await readSnap();
       const incomingRev = Number(body.revisedAt) || Date.now();
-      const mergedPayload = mergeSnapshots(current.payload, body.payload ?? null);
+      const rawIncomingProducts = Array.isArray(body.payload?.products) ? body.payload.products : [];
+      const tombstones = [];
+      for (const p of rawIncomingProducts) {
+        if (p && typeof p === "object" && hasReplacementChar(p.name) && p.active !== false) {
+          tombstones.push({
+            ...p,
+            active: false,
+            qtyWarehouse: 0,
+            qtyShop: 0,
+            updatedAt: 9999999999999,
+          });
+        }
+      }
+      const cleanedIncoming = body.payload ? mergeSnapshots(null, body.payload) : null;
+      const mergedPayload = mergeSnapshots(current.payload, cleanedIncoming);
       const nextRev = Math.max(current.revisedAt || 0, incomingRev, Date.now());
       await writeSnap({ revisedAt: nextRev, payload: mergedPayload });
+      const responsePayload =
+        tombstones.length > 0 && mergedPayload
+          ? { ...mergedPayload, products: [...(mergedPayload.products || []), ...tombstones] }
+          : mergedPayload;
       const serverRedirect = await readRedirect();
-      await sendJson(req, res, 200, { ok: true, revisedAt: nextRev, payload: mergedPayload, serverRedirect });
+      await sendJson(req, res, 200, { ok: true, revisedAt: nextRev, payload: responsePayload, serverRedirect });
     } catch (e) {
-      await sendJson(req, res, 400, { ok: false, error: String(e) });
+      const code = e?.code === 413 ? 413 : 400;
+      await sendJson(req, res, code, { ok: false, error: String(e) });
     }
     return;
   }
