@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, session, shell } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, screen, session, shell } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -15,6 +15,33 @@ const SYNC_PORT = Number(process.env.BOBOJON_SYNC_PORT) || 3851;
 const DEFAULT_CLOUD_SERVER = "https://bobojon-koujikin.mia0.amvera.tech";
 const isHeadlessServerFlag = process.argv.includes("--headless-server");
 
+function writeStartupLog(msg) {
+  try {
+    const logDir = process.platform === "win32" ? process.env.PUBLIC || "C:\\Users\\Public" : os.tmpdir();
+    const logFile = path.join(logDir, "bobojon-startup.log");
+    fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${msg}\n`, "utf8");
+  } catch {
+    /* ignore */
+  }
+}
+
+process.on("uncaughtException", (err) => {
+  const text = err?.stack || String(err);
+  writeStartupLog(`UNCAUGHT_EXCEPTION: ${text}`);
+  try {
+    if (!isHeadlessServerFlag) {
+      dialog.showErrorBox("Бобочон — Ошибка запуска", text);
+    }
+  } catch {
+    /* ignore */
+  }
+});
+
+process.on("unhandledRejection", (reason) => {
+  const text = reason?.stack || String(reason);
+  writeStartupLog(`UNHANDLED_REJECTION: ${text}`);
+});
+
 let syncServerProcess = null;
 let syncServerReady = false;
 let cashierWin = null;
@@ -23,6 +50,14 @@ let lastCartPayload = null;
 let isQuitting = false;
 
 nativeTheme.themeSource = "light";
+
+try {
+  app.commandLine.appendSwitch("touch-events", "enabled");
+  app.commandLine.appendSwitch("enable-touch-drag-drop");
+  app.commandLine.appendSwitch("disable-pinch");
+} catch {
+  /* ignore */
+}
 
 /**
  * Определяет тип сборки:
@@ -166,9 +201,16 @@ function ensureWindowsExtendedDisplays() {
 function placeOnDisplay(win, display, { fullscreen = true } = {}) {
   if (!win || win.isDestroyed() || !display) return;
   const { x, y, width, height } = display.bounds;
-  win.setBounds({ x, y, width, height });
-  if (fullscreen) {
-    win.setFullScreen(true);
+  try {
+    if (win.isFullScreen()) {
+      win.setFullScreen(false);
+    }
+    win.setBounds({ x, y, width, height });
+    if (fullscreen) {
+      win.setFullScreen(true);
+    }
+  } catch (err) {
+    console.warn("placeOnDisplay", err);
   }
 }
 
@@ -494,12 +536,13 @@ async function ensureCustomerWindow(forceWindowed = false) {
 
   if (customerWin && !customerWin.isDestroyed()) {
     if (customerDisplay) {
-      customerWin.setFullScreen(false);
       placeOnDisplay(customerWin, customerDisplay, { fullscreen: true });
+      customerWin.showInactive();
+    } else if (forceWindowed) {
+      customerWin.show();
     }
-    customerWin.show();
-    customerWin.focus();
     sendCustomerState();
+    setTimeout(() => focusCashierWindow(), 60);
     return customerWin;
   }
 
@@ -530,6 +573,7 @@ async function ensureCustomerWindow(forceWindowed = false) {
       height: b.height,
       fullscreen: true,
       frame: false,
+      show: false,
     });
   } else {
     customerWin = new BrowserWindow({
@@ -541,12 +585,17 @@ async function ensureCustomerWindow(forceWindowed = false) {
   }
 
   await loadTargetInWindow(customerWin, "#/customer", true);
+  if (customerDisplay && customerWin && !customerWin.isDestroyed()) {
+    customerWin.showInactive();
+  }
   customerWin.webContents.on("did-finish-load", () => {
     sendCustomerState();
+    setTimeout(() => focusCashierWindow(), 60);
   });
   customerWin.on("closed", () => {
     customerWin = null;
   });
+  setTimeout(() => focusCashierWindow(), 80);
   return customerWin;
 }
 
@@ -844,27 +893,31 @@ async function createWindow() {
   });
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const gotSingleInstanceLock = isHeadlessServerFlag ? true : app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
+  writeStartupLog("Second GUI instance detected, delegating to existing GUI instance and quitting.");
   app.quit();
 } else {
-  app.on("second-instance", (_event, argv) => {
-    if (argv.includes("--headless-server")) return;
-    if (cashierWin && !cashierWin.isDestroyed()) {
-      if (cashierWin.isMinimized()) cashierWin.restore();
-      cashierWin.show();
-      cashierWin.focus();
-    } else {
-      void createWindow();
-    }
-  });
+  if (!isHeadlessServerFlag) {
+    app.on("second-instance", (_event, argv) => {
+      if (argv.includes("--headless-server")) return;
+      if (cashierWin && !cashierWin.isDestroyed()) {
+        if (cashierWin.isMinimized()) cashierWin.restore();
+        cashierWin.show();
+        cashierWin.focus();
+      } else {
+        void createWindow();
+      }
+    });
+  }
 
   app.whenReady().then(async () => {
+    writeStartupLog(`app.whenReady: mode=${APP_MODE}, headless=${isHeadlessServerFlag}, execPath=${process.execPath}`);
     registerIpc();
     registerAppShortcuts();
 
     // Если запущен скрытый фоновый демон при старте Windows (`--headless-server`),
-    // поднимаем встроенный сервер + Cloudflare-туннель в фоне без открытия окна (а если кликнут ярлык — second-instance откроет окно!).
+    // поднимаем встроенный сервер + Cloudflare-туннель в фоне без открытия окна и НЕ блокируем singleInstanceLock для GUI!
     if (isHeadlessServerFlag) {
       await startSyncServer({ forceServer: true });
       return;

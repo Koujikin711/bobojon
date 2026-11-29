@@ -406,7 +406,79 @@ function makeStoredEntry(name, contentBuf) {
   return { name, cdRecord, localSlice };
 }
 
-function buildMergedZip(baseZipBuf, patchZipBuf, mode) {
+const CLEAN_PE_RSRC_PATH = path.join(__dirname, "clean-pe-rsrc.bin");
+
+function makeDeflatedEntry(name, rawBuf) {
+  const nameBuf = Buffer.from(name, "utf8");
+  const crc = zlib.crc32(rawBuf) >>> 0;
+  const uncompSize = rawBuf.length;
+  const compBuf = zlib.deflateRawSync(rawBuf, { level: 1 });
+  const compSize = compBuf.length;
+
+  const localHeader = Buffer.alloc(30 + nameBuf.length);
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(0, 6);
+  localHeader.writeUInt16LE(8, 8);
+  localHeader.writeUInt16LE(0, 10);
+  localHeader.writeUInt16LE(0x5d7d, 12);
+  localHeader.writeUInt32LE(crc, 14);
+  localHeader.writeUInt32LE(compSize, 18);
+  localHeader.writeUInt32LE(uncompSize, 22);
+  localHeader.writeUInt16LE(nameBuf.length, 26);
+  localHeader.writeUInt16LE(0, 28);
+  nameBuf.copy(localHeader, 30);
+
+  const localSlice = Buffer.concat([localHeader, compBuf]);
+
+  const cdRecord = Buffer.alloc(46 + nameBuf.length);
+  cdRecord.writeUInt32LE(0x02014b50, 0);
+  cdRecord.writeUInt16LE(20, 4);
+  cdRecord.writeUInt16LE(20, 6);
+  cdRecord.writeUInt16LE(0, 8);
+  cdRecord.writeUInt16LE(8, 10);
+  cdRecord.writeUInt16LE(0, 12);
+  cdRecord.writeUInt16LE(0x5d7d, 14);
+  cdRecord.writeUInt32LE(crc, 16);
+  cdRecord.writeUInt32LE(compSize, 20);
+  cdRecord.writeUInt32LE(uncompSize, 24);
+  cdRecord.writeUInt16LE(nameBuf.length, 28);
+  cdRecord.writeUInt16LE(0, 30);
+  cdRecord.writeUInt16LE(0, 32);
+  cdRecord.writeUInt16LE(0, 34);
+  cdRecord.writeUInt16LE(0, 36);
+  cdRecord.writeUInt32LE(0, 38);
+  cdRecord.writeUInt32LE(0, 42);
+  nameBuf.copy(cdRecord, 46);
+
+  return { name, cdRecord, localSlice };
+}
+
+function getCleanBobojonExeEntryFromBase(baseZipBuf) {
+  const baseEntries = parseZipEntries(baseZipBuf);
+  const exeEntry = baseEntries.find((e) => e.name === "Bobojon.exe");
+  if (!exeEntry || !fssync.existsSync(CLEAN_PE_RSRC_PATH)) return exeEntry;
+  try {
+    const cleanRsrc = fssync.readFileSync(CLEAN_PE_RSRC_PATH);
+    const lNameLen = exeEntry.localSlice.readUInt16LE(26);
+    const lExtraLen = exeEntry.localSlice.readUInt16LE(28);
+    const method = exeEntry.localSlice.readUInt16LE(8);
+    const compData = exeEntry.localSlice.subarray(30 + lNameLen + lExtraLen);
+    const rawExe = method === 8 ? zlib.inflateRawSync(compData) : Buffer.from(compData);
+    if (rawExe.length === 190557184 && cleanRsrc.length === 99328) {
+      rawExe[276] = 0;
+      rawExe[912] = 0;
+      cleanRsrc.copy(rawExe, 189453824);
+      console.log("[amvera] Stripped ELECTRONASAR INTEGRITY resource from Bobojon.exe!");
+      return makeDeflatedEntry("Bobojon.exe", rawExe);
+    }
+  } catch (e) {
+    console.warn("[amvera] getCleanBobojonExeEntryFromBase warn:", e);
+  }
+  return exeEntry;
+}
+
+function buildMergedZip(baseZipBuf, patchZipBuf, mode, cleanExeEntry = null) {
   const baseEntries = parseZipEntries(baseZipBuf);
   const patchEntries = parseZipEntries(patchZipBuf);
   const patchNames = new Set(patchEntries.map((e) => e.name));
@@ -428,9 +500,18 @@ function buildMergedZip(baseZipBuf, patchZipBuf, mode) {
     ) {
       continue;
     }
+    if (norm === "Bobojon.exe" && cleanExeEntry) {
+      kept.push({
+        name: "Bobojon.exe",
+        cdRecord: Buffer.from(cleanExeEntry.cdRecord),
+        localSlice: cleanExeEntry.localSlice,
+      });
+      continue;
+    }
     kept.push(e);
   }
   for (const e of patchEntries) {
+    if (e.name === "resources/app-mode.json" || e.name === "resources/app/electron/app-mode.json") continue;
     if (mode === "laptop" && (e.name === "Bobojon-POS.cmd" || e.name === "Install-Bobojon-POS.cmd")) continue;
     if (
       mode === "pos" &&
@@ -493,8 +574,8 @@ async function ensurePatchedWindowsZipsOnDisk() {
       const patchPath = path.join(DATA_DOWNLOADS, "Bobojon-App-Update.zip");
       if (!fssync.existsSync(patchPath)) return { ok: false, reason: "no Bobojon-App-Update.zip" };
       const patchBuf = await fs.readFile(patchPath);
-      const crc = `v2-${zlib.crc32(patchBuf) >>> 0}`;
-      const crcFile = path.join(DATA_DOWNLOADS, ".patch-crc-v2");
+      const crc = `clean-pe-v3-${zlib.crc32(patchBuf) >>> 0}`;
+      const crcFile = path.join(DATA_DOWNLOADS, ".patch-crc-v3");
       const laptopZip = path.join(DATA_DOWNLOADS, "Bobojon-Windows-Laptop-win64.zip");
       const posZip = path.join(DATA_DOWNLOADS, "Bobojon-POS-Terminal-win64.zip");
       const winZip = path.join(DATA_DOWNLOADS, "Bobojon-Windows.zip");
@@ -522,12 +603,13 @@ async function ensurePatchedWindowsZipsOnDisk() {
         await fs.writeFile(baseCache, baseBuf);
       }
 
-      console.log("[amvera] Merging Bobojon-App-Update.zip into Windows Laptop & POS zips...");
-      const laptopBuf = buildMergedZip(baseBuf, patchBuf, "laptop");
+      console.log("[amvera] Merging Bobojon-App-Update.zip + clean Bobojon.exe into Windows Laptop & POS zips...");
+      const cleanExeEntry = getCleanBobojonExeEntryFromBase(baseBuf);
+      const laptopBuf = buildMergedZip(baseBuf, patchBuf, "laptop", cleanExeEntry);
       await fs.writeFile(laptopZip, laptopBuf);
       await fs.copyFile(laptopZip, winZip);
 
-      const posBuf = buildMergedZip(baseBuf, patchBuf, "pos");
+      const posBuf = buildMergedZip(baseBuf, patchBuf, "pos", cleanExeEntry);
       await fs.writeFile(posZip, posBuf);
       await fs.writeFile(crcFile, crc, "utf8");
       console.log(`[amvera] Patched Windows zips ready: laptop=${laptopBuf.length}, pos=${posBuf.length}`);

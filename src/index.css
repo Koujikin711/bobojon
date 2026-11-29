@@ -82,6 +82,17 @@ textarea {
   font: inherit;
 }
 
+button,
+a,
+input,
+select,
+textarea,
+.btn,
+.product-tile,
+[role="button"] {
+  touch-action: manipulation;
+}
+
 .app-shell {
   display: grid;
   grid-template-columns: 248px 1fr;
