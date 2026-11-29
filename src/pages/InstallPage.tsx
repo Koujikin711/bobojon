@@ -3,17 +3,39 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { becomeShopServer, canBecomeServer, connectToLanServer, discoverRemoteLaptopServer } from "../core/sync";
 import { db } from "../db";
+import laptopCmdContent from "../../public/downloads/Bobojon-Laptop.cmd?raw";
+import posCmdContent from "../../public/downloads/Bobojon-POS.cmd?raw";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const LAPTOP_ZIP_HREF = "/downloads/Bobojon-Windows-Laptop-win64.zip";
-const LAPTOP_CMD_HREF = "/downloads/Bobojon-Laptop.cmd";
-const MONOBLOCK_ZIP_HREF = "/downloads/Bobojon-POS-Terminal-win64.zip";
-const MONOBLOCK_CMD_HREF = "/downloads/Bobojon-POS.cmd";
-const ANDROID_APK_HREF = "/downloads/Bobojon.apk";
+const AMVERA_ORIGIN = "https://bobojon-koujikin.mia0.amvera.tech";
+const GH_RELEASE_V110 = "https://github.com/Koujikin711/bobojon/releases/download/v1.1.0";
+
+const LAPTOP_ZIP_HREF = `${GH_RELEASE_V110}/Bobojon-Windows-Laptop-win64.zip`;
+const LAPTOP_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-Laptop.cmd`;
+const MONOBLOCK_ZIP_HREF = `${GH_RELEASE_V110}/Bobojon-POS-Terminal-win64.zip`;
+const MONOBLOCK_CMD_HREF = `${AMVERA_ORIGIN}/downloads/Bobojon-POS.cmd`;
+const ANDROID_APK_HREF = `${GH_RELEASE_V110}/Bobojon.apk`;
+
+function triggerCmdBlobDownload(content: string, filename: string, fallbackUrl: string) {
+  try {
+    const crlfContent = content.replace(/\r?\n/g, "\r\n");
+    const blob = new Blob([crlfContent], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch {
+    window.location.assign(fallbackUrl);
+  }
+}
 
 export function InstallPage() {
   const { user } = useAuth();
@@ -25,9 +47,7 @@ export function InstallPage() {
   const [busy, setBusy] = useState(false);
   const showMakeServer = canBecomeServer(user?.role);
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://bobojon-koujikin.mia0.amvera.tech";
-  const apkFullUrl = `${origin.replace(/\/$/, "")}${ANDROID_APK_HREF}`;
-  const qrAndroid = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(apkFullUrl)}`;
+  const qrAndroid = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(ANDROID_APK_HREF)}`;
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -61,7 +81,7 @@ export function InstallPage() {
       return;
     }
     setInstallMsg(
-      "Нажмите «🤖 Скачать Bobojon.apk» выше для установки приложения, либо в браузере Chrome нажмите меню ⋮ → «Установить приложение»."
+      "Нажмите «🤖 Скачать на Android (Bobojon.apk)» выше для установки приложения, либо в браузере Chrome нажмите меню ⋮ → «Установить приложение».",
     );
   }
 
@@ -149,23 +169,22 @@ export function InstallPage() {
             <strong> Держать окно программы открытым не нужно</strong> — пока ноутбук включён и подключён к интернету, сервер работает в фоне!
           </p>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
             <a
               className="btn"
               href={LAPTOP_ZIP_HREF}
-              download="Bobojon-Windows-Laptop-win64.zip"
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
               ⬇ Скачать программу для Ноутбука (ZIP)
             </a>
-            <a
+            <button
               className="btn secondary"
-              href={LAPTOP_CMD_HREF}
-              download="Bobojon-Laptop.cmd"
-              style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
+              type="button"
+              onClick={() => triggerCmdBlobDownload(laptopCmdContent, "Bobojon-Laptop.cmd", LAPTOP_CMD_HREF)}
+              style={{ textAlign: "center", padding: "14px 16px", fontSize: 15, cursor: "pointer" }}
             >
-              ⚡ Быстрый установщик для Ноутбука (.cmd)
-            </a>
+              ⚡ Быстрый установщик (.cmd)
+            </button>
           </div>
 
           {showMakeServer && (
@@ -220,23 +239,22 @@ export function InstallPage() {
             Кнопки «Сделать сервером» на моноблоке нет — моноблок сам автоматически подключается через интернет к серверу на ноутбуке владельца!
           </p>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
             <a
               className="btn"
               href={MONOBLOCK_ZIP_HREF}
-              download="Bobojon-POS-Terminal-win64.zip"
               style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
             >
               ⬇ Скачать программу для Моноблока POS (ZIP)
             </a>
-            <a
+            <button
               className="btn secondary"
-              href={MONOBLOCK_CMD_HREF}
-              download="Bobojon-POS.cmd"
-              style={{ textAlign: "center", textDecoration: "none", padding: "14px 16px", fontSize: 15 }}
+              type="button"
+              onClick={() => triggerCmdBlobDownload(posCmdContent, "Bobojon-POS.cmd", MONOBLOCK_CMD_HREF)}
+              style={{ textAlign: "center", padding: "14px 16px", fontSize: 15, cursor: "pointer" }}
             >
-              ⚡ Быстрый установщик для Моноблока (.cmd)
-            </a>
+              ⚡ Быстрый установщик (.cmd)
+            </button>
           </div>
         </section>
 
@@ -277,7 +295,6 @@ export function InstallPage() {
                 <a
                   className="btn"
                   href={ANDROID_APK_HREF}
-                  download="Bobojon.apk"
                   style={{ textDecoration: "none", padding: "13px 18px", fontSize: 15 }}
                 >
                   🤖 Скачать на Android (Bobojon.apk)

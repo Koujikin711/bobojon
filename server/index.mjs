@@ -19,14 +19,14 @@ import { buildNetworkStatus, startAutoPortMap } from "./upnpPortMap.mjs";
 
 const gzip = promisify(zlib.gzip);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.BOBOJON_SYNC_PORT) || 3851;
-const DATA_DIR = process.env.BOBOJON_DATA_DIR || path.join(__dirname, "data");
+let PORT = Number(process.env.BOBOJON_SYNC_PORT) || 3851;
+let DATA_DIR = process.env.BOBOJON_DATA_DIR || path.join(__dirname, "data");
 process.env.BOBOJON_DATA_DIR = DATA_DIR;
 process.env.BOBOJON_SYNC_PORT = String(PORT);
 
-const SNAPSHOT = path.join(DATA_DIR, "snapshot.json");
-const MODE_FILE = path.join(DATA_DIR, "server-mode.json");
-const DIST = process.env.BOBOJON_DIST || path.join(__dirname, "..", "dist");
+let SNAPSHOT = path.join(DATA_DIR, "snapshot.json");
+let MODE_FILE = path.join(DATA_DIR, "server-mode.json");
+let DIST = process.env.BOBOJON_DIST || path.join(__dirname, "..", "dist");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -389,7 +389,10 @@ async function serveStatic(req, reqPath, res) {
       200,
       {
         "Content-Type": MIME[ext] || "application/octet-stream",
-        "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400",
+        "Cache-Control":
+          ext === ".html" || rel === "/sw.js" || rel === "/manifest.webmanifest"
+            ? "no-store"
+            : "public, max-age=86400",
         "X-Ext": ext,
       },
       data,
@@ -607,14 +610,67 @@ const server = http.createServer(async (req, res) => {
   await serveStatic(req, url.pathname, res);
 });
 
-await ensure();
-server.listen(PORT, "0.0.0.0", async () => {
-  const mode = await readMode();
-  console.log(`bobojon server :${PORT} dist=${DIST} lan=${preferredLanUrl()} isShopServer=${!!mode.isShopServer}`);
-  if (mode.isShopServer || process.env.BOBOJON_FORCE_SERVER === "1") {
-    if (!mode.isShopServer) {
-      await writeMode({ isShopServer: true, lanUrl: preferredLanUrl(), shopName: "Бобочон" });
-    }
-    activateServerNetworking(mode.shopName || "Бобочон");
+let serverListening = false;
+
+export async function startEmbeddedBobojonServer(opts = {}) {
+  if (opts.port) {
+    PORT = Number(opts.port) || 3851;
+    process.env.BOBOJON_SYNC_PORT = String(PORT);
   }
-});
+  if (opts.dataDir) {
+    DATA_DIR = opts.dataDir;
+    process.env.BOBOJON_DATA_DIR = DATA_DIR;
+    SNAPSHOT = path.join(DATA_DIR, "snapshot.json");
+    MODE_FILE = path.join(DATA_DIR, "server-mode.json");
+  }
+  if (opts.distDir) {
+    DIST = opts.distDir;
+    process.env.BOBOJON_DIST = DIST;
+  }
+  if (opts.forceServer) {
+    process.env.BOBOJON_FORCE_SERVER = "1";
+  }
+  await ensure();
+  if (serverListening || server.listening) {
+    if (opts.forceServer) {
+      const mode = await readMode();
+      if (!mode.isShopServer) {
+        await writeMode({ isShopServer: true, lanUrl: preferredLanUrl(), shopName: opts.shopName || "Бобочон" });
+      }
+      activateServerNetworking(opts.shopName || mode.shopName || "Бобочон");
+    }
+    return { ok: true, port: PORT, lanUrl: preferredLanUrl() };
+  }
+  return new Promise((resolve) => {
+    const onError = (err) => {
+      resolve({
+        ok: err?.code === "EADDRINUSE",
+        port: PORT,
+        lanUrl: preferredLanUrl(),
+        alreadyRunning: err?.code === "EADDRINUSE",
+      });
+    };
+    server.once("error", onError);
+    server.listen(PORT, "0.0.0.0", async () => {
+      server.removeListener("error", onError);
+      serverListening = true;
+      const mode = await readMode();
+      console.log(`bobojon server :${PORT} dist=${DIST} lan=${preferredLanUrl()} isShopServer=${!!mode.isShopServer}`);
+      if (mode.isShopServer || process.env.BOBOJON_FORCE_SERVER === "1") {
+        if (!mode.isShopServer) {
+          await writeMode({ isShopServer: true, lanUrl: preferredLanUrl(), shopName: opts.shopName || "Бобочон" });
+        }
+        activateServerNetworking(opts.shopName || mode.shopName || "Бобочон");
+      }
+      resolve({ ok: true, port: PORT, lanUrl: preferredLanUrl() });
+    });
+  });
+}
+
+const isDirectRun =
+  process.argv[1] &&
+  path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase();
+
+if (isDirectRun) {
+  await startEmbeddedBobojonServer();
+}

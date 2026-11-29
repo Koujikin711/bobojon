@@ -12,8 +12,10 @@ data/snapshot.json
 data/*.json
 .amvera-askpass.sh
 public/downloads/*.zip
+public/downloads/*.exe
 public/downloads/*.idsig
 dist/downloads/*.zip
+dist/downloads/*.exe
 dist/downloads/*.idsig
 release/
 android-app/build/

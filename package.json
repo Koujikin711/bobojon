@@ -56,12 +56,15 @@
       "output": "release",
       "buildResources": "build"
     },
+    "asar": false,
     "files": [
       "dist/**/*",
       "!dist/downloads/*.zip",
+      "!dist/downloads/*.exe",
       "electron/**/*",
       "server/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/**/*"
     ],
     "extraResources": [
       {
@@ -73,7 +76,8 @@
         "to": "dist",
         "filter": [
           "**/*",
-          "!downloads/*.zip"
+          "!downloads/*.zip",
+          "!downloads/*.exe"
         ]
       }
     ],

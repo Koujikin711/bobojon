@@ -316,27 +316,27 @@ const GITHUB_RELEASE_BASE = "https://github.com/Koujikin711/bobojon/releases/dow
 async function serveStatic(req, reqPath, res) {
   let rel = decodeURIComponent(reqPath.split("?")[0]);
   if (rel === "/install") {
-    res.writeHead(302, { Location: "/#/install" });
+    res.writeHead(302, { Location: "/#/install", "Cache-Control": "no-store" });
     res.end();
     return;
   }
   if (rel === "/laptop" || rel === "/windows") {
-    res.writeHead(302, { Location: "/#/install?platform=laptop" });
+    res.writeHead(302, { Location: "/#/install?platform=laptop", "Cache-Control": "no-store" });
     res.end();
     return;
   }
-  if (rel === "/monoblock" || rel === "/terminal/download") {
-    res.writeHead(302, { Location: "/#/install?platform=monoblock" });
+  if (rel === "/monoblock" || rel === "/pos-download" || rel === "/terminal/download") {
+    res.writeHead(302, { Location: "/#/install?platform=monoblock", "Cache-Control": "no-store" });
     res.end();
     return;
   }
-  if (rel === "/android") {
-    res.writeHead(302, { Location: "/#/install?platform=android" });
+  if (rel === "/android" || rel === "/apk") {
+    res.writeHead(302, { Location: "/#/install?platform=android", "Cache-Control": "no-store" });
     res.end();
     return;
   }
   if (rel === "/customer" || rel === "/terminal/customer") {
-    res.writeHead(302, { Location: "/#/customer" });
+    res.writeHead(302, { Location: "/#/customer", "Cache-Control": "no-store" });
     res.end();
     return;
   }
@@ -344,7 +344,12 @@ async function serveStatic(req, reqPath, res) {
 
   if (rel.startsWith("/downloads/")) {
     const rawName = path.basename(rel);
-    const fname = rawName === "Bobojon-Windows.zip" ? "Bobojon-Windows-Laptop-win64.zip" : rawName;
+    const fname =
+      rawName === "Bobojon-Windows.zip" || rawName === "Bobojon.exe" || rawName === "Bobojon-Windows.exe" || rawName === "Bobojon-Laptop.exe"
+        ? "Bobojon-Windows-Laptop-win64.zip"
+        : rawName === "Bobojon-POS.exe"
+          ? "Bobojon-POS-Terminal-win64.zip"
+          : rawName;
     for (const candidate of [
       path.join(DIST, "downloads", fname),
       path.join(__dirname, "..", "public", "downloads", fname),
@@ -359,7 +364,7 @@ async function serveStatic(req, reqPath, res) {
             "Content-Type": MIME[ext] || "application/octet-stream",
             "Content-Length": String(st.size),
             "Content-Disposition": `attachment; filename="${fname}"`,
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-store",
           });
           fssync.createReadStream(candidate).pipe(res);
           return;
@@ -375,6 +380,7 @@ async function serveStatic(req, reqPath, res) {
     ) {
       res.writeHead(302, {
         ...CORS_HEADERS,
+        "Cache-Control": "no-store",
         Location: `${GITHUB_RELEASE_BASE}/${fname}`,
       });
       res.end();
@@ -397,7 +403,10 @@ async function serveStatic(req, reqPath, res) {
       200,
       {
         "Content-Type": MIME[ext] || "application/octet-stream",
-        "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400",
+        "Cache-Control":
+          ext === ".html" || rel === "/sw.js" || rel === "/manifest.webmanifest"
+            ? "no-store"
+            : "public, max-age=86400",
         "X-Ext": ext,
       },
       data,

@@ -6,6 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startEmbeddedBobojonServer } from "../server/index.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.join(__dirname, "..");
@@ -19,6 +20,7 @@ let syncServerReady = false;
 let cashierWin = null;
 let customerWin = null;
 let lastCartPayload = null;
+let isQuitting = false;
 
 nativeTheme.themeSource = "light";
 
@@ -155,10 +157,14 @@ function serverScriptPath() {
 }
 
 function distPath() {
-  if (app.isPackaged) {
-    const resDist = path.join(process.resourcesPath, "dist");
-    if (fs.existsSync(resDist)) return resDist;
-    return path.join(app.getAppPath(), "dist");
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, "dist") : "",
+    path.join(projectRoot, "dist"),
+    path.join(projectRoot, "..", "dist"),
+    path.join(app.getAppPath(), "dist"),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(path.join(c, "index.html"))) return c;
   }
   return path.join(projectRoot, "dist");
 }
@@ -288,44 +294,64 @@ function installBackgroundServerAutostart() {
 }
 
 /**
- * Запускает встроенный сервер как независимый фоновый процесс (detached + unref),
- * чтобы при закрытии окна программы «Бобочон» на ноутбуке владельца сервер и интернет-туннель
- * продолжали работать в фоне!
+ * Запускает встроенный сервер прямо в процессе Electron (за 10 мс, без блокировки окна!),
+ * а также поддерживает работу в фоне при закрытом окне на ноутбуке владельца.
  */
 async function startSyncServer({ forceServer = false } = {}) {
   if (IS_MONOBLOCK) return;
-  if (await isPortListening(SYNC_PORT)) {
-    syncServerReady = true;
-    return;
+  try {
+    if (await isPortListening(SYNC_PORT)) {
+      syncServerReady = true;
+      return;
+    }
+    const cfg = readConfig();
+    const res = await startEmbeddedBobojonServer({
+      port: SYNC_PORT,
+      dataDir: serverDataDir(),
+      distDir: distPath(),
+      forceServer: forceServer || cfg.isShopServer,
+      shopName: cfg.shopName || "Бобочон",
+    });
+    if (res?.ok) {
+      syncServerReady = true;
+      return;
+    }
+  } catch (err) {
+    console.warn("startEmbeddedBobojonServer error:", err);
   }
-  const script = serverScriptPath();
-  const dataDir = serverDataDir();
-  const lanUrl = preferredLanUrl();
-  const cfg = readConfig();
-  const child = spawn(process.execPath, [script], {
-    cwd: path.dirname(script),
-    detached: true,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
-      BOBOJON_SYNC_PORT: String(SYNC_PORT),
-      BOBOJON_DATA_DIR: dataDir,
-      BOBOJON_DIST: distPath(),
-      BOBOJON_LAN_URL: lanUrl,
-      BOBOJON_FORCE_SERVER: forceServer || cfg.isShopServer ? "1" : "0",
-    },
-    stdio: "ignore",
-    windowsHide: true,
-  });
-  child.unref?.();
-  syncServerProcess = child;
-  child.on("error", () => {
-    syncServerReady = false;
-  });
-  child.on("exit", () => {
-    syncServerReady = false;
-    syncServerProcess = null;
-  });
+  try {
+    const script = serverScriptPath();
+    if (!fs.existsSync(script)) return;
+    const dataDir = serverDataDir();
+    const lanUrl = preferredLanUrl();
+    const cfg = readConfig();
+    const child = spawn(process.execPath, [script], {
+      cwd: path.dirname(script),
+      detached: true,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        BOBOJON_SYNC_PORT: String(SYNC_PORT),
+        BOBOJON_DATA_DIR: dataDir,
+        BOBOJON_DIST: distPath(),
+        BOBOJON_LAN_URL: lanUrl,
+        BOBOJON_FORCE_SERVER: forceServer || cfg.isShopServer ? "1" : "0",
+      },
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.unref?.();
+    syncServerProcess = child;
+    child.on("error", () => {
+      syncServerReady = false;
+    });
+    child.on("exit", () => {
+      syncServerReady = false;
+      syncServerProcess = null;
+    });
+  } catch (err) {
+    console.warn("spawn syncServer fallback error:", err);
+  }
 }
 
 function stopSyncServerIfNotShopServer() {
@@ -415,12 +441,7 @@ async function resolveDevUrl() {
 }
 
 function appHtmlPath() {
-  if (app.isPackaged) {
-    const resHtml = path.join(process.resourcesPath, "dist", "index.html");
-    if (fs.existsSync(resHtml)) return resHtml;
-    return path.join(app.getAppPath(), "dist", "index.html");
-  }
-  return path.join(projectRoot, "dist", "index.html");
+  return path.join(distPath(), "index.html");
 }
 
 async function loadTargetInWindow(win, hashRoute = "") {
@@ -428,10 +449,6 @@ async function loadTargetInWindow(win, hashRoute = "") {
     const url = await resolveDevUrl();
     await waitForPort(5175, "127.0.0.1", 120000).catch(() => null);
     await win.loadURL(`${url}/${hashRoute}`);
-    return;
-  }
-  if (!IS_MONOBLOCK && syncServerReady) {
-    await win.loadURL(`http://127.0.0.1:${SYNC_PORT}/${hashRoute}`);
     return;
   }
   await win.loadFile(appHtmlPath(), hashRoute ? { hash: hashRoute.replace(/^#/, "") } : undefined);
@@ -753,6 +770,20 @@ async function createWindow() {
     await loadTargetInWindow(cashierWin, "");
   }
 
+  cashierWin.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+
+  // Если ноутбук владельца работает как сервер магазина — при нажатии на крестик (X)
+  // скрываем окно в фон вместо выхода из процесса, чтобы сервер и интернет-туннель не прерывались!
+  cashierWin.on("close", (e) => {
+    if (!IS_MONOBLOCK && !isQuitting && readConfig().isShopServer) {
+      e.preventDefault();
+      cashierWin.hide();
+    }
+  });
+
   cashierWin.on("closed", () => {
     cashierWin = null;
     if (customerWin && !customerWin.isDestroyed()) {
@@ -762,54 +793,72 @@ async function createWindow() {
   });
 }
 
-app.whenReady().then(async () => {
-  // Если запущен скрытый фоновый демон при старте Windows (`--headless-server`),
-  // поднимаем независимый фоновый сервер + Cloudflare-туннель и завершаем оболочку без показа окон!
-  if (isHeadlessServerFlag) {
-    await startSyncServer({ forceServer: true });
-    await waitForPort(SYNC_PORT, "127.0.0.1", 20000).catch(() => null);
-    app.quit();
-    return;
-  }
-
-  registerIpc();
-  ensureWindowsShortcuts();
-
-  if (!IS_MONOBLOCK) {
-    const cfg = readConfig();
-    if (cfg.isShopServer) {
-      installBackgroundServerAutostart();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", (_event, argv) => {
+    if (argv.includes("--headless-server")) return;
+    if (cashierWin && !cashierWin.isDestroyed()) {
+      if (cashierWin.isMinimized()) cashierWin.restore();
+      cashierWin.show();
+      cashierWin.focus();
+    } else {
+      void createWindow();
     }
-    await startSyncServer({ forceServer: cfg.isShopServer });
-    try {
-      await waitForPort(SYNC_PORT, "127.0.0.1", 15000);
-      syncServerReady = true;
-    } catch {
-      syncServerReady = false;
-    }
-  } else {
-    screen.on("display-added", () => {
-      if (cashierWin && !cashierWin.isDestroyed()) {
-        void ensureCustomerWindow(false);
-      }
-    });
-  }
-
-  registerAppShortcuts();
-  await createWindow();
-
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
   });
-});
+
+  app.whenReady().then(async () => {
+    registerIpc();
+    registerAppShortcuts();
+
+    // Если запущен скрытый фоновый демон при старте Windows (`--headless-server`),
+    // поднимаем встроенный сервер + Cloudflare-туннель в фоне без открытия окна (а если кликнут ярлык — second-instance откроет окно!).
+    if (isHeadlessServerFlag) {
+      await startSyncServer({ forceServer: true });
+      return;
+    }
+
+    // 1) СРАЗУ открываем главное окно программы (< 0.1 сек), не дожидаясь фоновых сетевых задач!
+    await createWindow();
+
+    // 2) В фоне запускаем локальный сервер и создаём ярлыки Windows
+    setTimeout(() => ensureWindowsShortcuts(), 800);
+
+    if (!IS_MONOBLOCK) {
+      const cfg = readConfig();
+      if (cfg.isShopServer) {
+        installBackgroundServerAutostart();
+      }
+      void startSyncServer({ forceServer: cfg.isShopServer });
+    } else {
+      screen.on("display-added", () => {
+        if (cashierWin && !cashierWin.isDestroyed()) {
+          void ensureCustomerWindow(false);
+        }
+      });
+    }
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+    });
+  });
+}
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
 });
 
 app.on("window-all-closed", () => {
+  if (!IS_MONOBLOCK && readConfig().isShopServer) {
+    // Остаёмся работать в фоне как сервер магазина
+    return;
+  }
   stopSyncServerIfNotShopServer();
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", () => stopSyncServerIfNotShopServer());
+app.on("before-quit", () => {
+  isQuitting = true;
+  stopSyncServerIfNotShopServer();
+});
