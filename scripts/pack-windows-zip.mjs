@@ -1,16 +1,13 @@
 /**
- * Собирает два отдельных Windows-пакета (и в виде одиночных 1-клик .EXE через makensis, и в виде .ZIP + .CMD):
+ * Собирает два отдельных Windows-пакета (.ZIP с `"asar": false` + .CMD с CRLF):
  * 1) Ноутбук владельца (Windows Desktop + кнопка «Сделать сервером» у директора + фоновый сервер):
- *    - public/downloads/Bobojon-Laptop.exe (одиночный .exe в 1 клик без UAC и без распаковки!)
- *    - public/downloads/Bobojon-Windows-Laptop-win64.zip (и Bobojon-Windows.zip)
+ *    - public/downloads/Bobojon-Windows-Laptop-win64.zip
  *    - public/downloads/Bobojon-Laptop.cmd и Install-Bobojon-Windows.cmd (с CRLF!)
  * 2) Моноблок POS (Двухэкранный кассовый терминал по образцу Kabir POS, без кнопки «Сделать сервером»):
- *    - public/downloads/Bobojon-POS.exe (одиночный .exe в 1 клик без UAC и без распаковки!)
  *    - public/downloads/Bobojon-POS-Terminal-win64.zip
  *    - public/downloads/Bobojon-POS.cmd и Install-Bobojon-POS.cmd (с CRLF!)
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -21,22 +18,7 @@ const outDir = path.join(root, "public", "downloads");
 const distOutDir = path.join(root, "dist", "downloads");
 
 const laptopZipPath = path.join(outDir, "Bobojon-Windows-Laptop-win64.zip");
-const laptopLegacyZipPath = path.join(outDir, "Bobojon-Windows.zip");
 const posZipPath = path.join(outDir, "Bobojon-POS-Terminal-win64.zip");
-const laptopExePath = path.join(outDir, "Bobojon-Laptop.exe");
-const posExePath = path.join(outDir, "Bobojon-POS.exe");
-
-function findMakensis() {
-  const candidates = [
-    path.join(os.homedir(), ".cache/electron-builder/nsis/nsis-3.0.4.1/linux/makensis"),
-    path.join(os.homedir(), ".cache/electron-builder/nsis/nsis-3.0.4.1-nsis-3.0.4.1/linux/makensis"),
-    "makensis",
-  ];
-  for (const c of candidates) {
-    if (c === "makensis" || fs.existsSync(c)) return c;
-  }
-  return null;
-}
 
 function writeCrlfCmd(srcPath, destPaths) {
   const raw = fs.readFileSync(srcPath, "utf8").replace(/\r?\n/g, "\r\n");
@@ -88,7 +70,7 @@ if (!unpacked) {
   process.exit(1);
 }
 
-function buildVariant({ mode, zipPath, exePath, installSubdir, shortcutTitle, cliFlag, cmdFile, cleanCmdName, readmeLines }) {
+function buildVariant({ mode, zipPath, cmdFile, cleanCmdName, readmeLines }) {
   const stageDir = path.join(release, `bobojon-${mode}-stage`);
   fs.rmSync(stageDir, { recursive: true, force: true });
   fs.mkdirSync(stageDir, { recursive: true });
@@ -109,55 +91,8 @@ function buildVariant({ mode, zipPath, exePath, installSubdir, shortcutTitle, cl
   ]);
   fs.writeFileSync(path.join(stageDir, "ПРОЧИТАЙ-МЕНЯ.txt"), readmeLines.join("\r\n"), "utf8");
 
-  // 1) Собираем одиночный 1-клик .exe через makensis (без UAC, автораспаковка и мгновенный запуск!)
-  const makensis = findMakensis();
-  if (makensis && exePath) {
-    fs.rmSync(exePath, { force: true });
-    const nsiPath = path.join(release, `installer-${mode}.nsi`);
-    const nsiContent = [
-      "Unicode true",
-      'SetCompressor /SOLID zlib',
-      `Name "${shortcutTitle}"`,
-      `OutFile "${exePath}"`,
-      `InstallDir "$LOCALAPPDATA\\Programs\\${installSubdir}"`,
-      "RequestExecutionLevel user",
-      "AutoCloseWindow true",
-      "ShowInstDetails show",
-      "",
-      "Page instfiles",
-      "",
-      'Section "Install"',
-      '  SetOverwrite try',
-      '  DetailPrint "Подготовка и запуск программы..."',
-      `  SetOutPath "$INSTDIR"`,
-      `  File /r "${stageDir}/*.*"`,
-      `  CreateDirectory "$SMPROGRAMS\\${shortcutTitle}"`,
-      `  CreateShortCut "$SMPROGRAMS\\${shortcutTitle}\\${shortcutTitle}.lnk" "$INSTDIR\\Bobojon.exe" "${cliFlag}" "$INSTDIR\\Bobojon.exe" 0`,
-      `  CreateShortCut "$DESKTOP\\${shortcutTitle}.lnk" "$INSTDIR\\Bobojon.exe" "${cliFlag}" "$INSTDIR\\Bobojon.exe" 0`,
-      `  Exec '"$INSTDIR\\Bobojon.exe" ${cliFlag}'`,
-      "SectionEnd",
-      "",
-    ].join("\n");
-    fs.writeFileSync(nsiPath, nsiContent, "utf8");
-    const nsisDir = path.dirname(path.dirname(makensis));
-    const ns = spawnSync(makensis, ["-V2", nsiPath], {
-      stdio: "inherit",
-      env: { ...process.env, NSISDIR: nsisDir },
-    });
-    if (ns.status === 0 && fs.existsSync(exePath)) {
-      console.log(
-        `Успешно собран 1-клик EXE [${mode}]:`,
-        exePath,
-        `${(fs.statSync(exePath).size / 1024 / 1024).toFixed(1)} MB`,
-      );
-    } else {
-      console.warn(`makensis вернул код ${ns.status} для ${mode}`);
-    }
-  }
-
-  // 2) Собираем .zip архив
   fs.rmSync(zipPath, { force: true });
-  const z = spawnSync("zip", ["-r", "-q", zipPath, "."], { cwd: stageDir, stdio: "inherit" });
+  const z = spawnSync("zip", ["-1", "-r", "-q", zipPath, "."], { cwd: stageDir, stdio: "inherit" });
   if (z.status !== 0) {
     console.error("Ошибка упаковки zip:", zipPath);
     process.exit(1);
@@ -173,10 +108,6 @@ function buildVariant({ mode, zipPath, exePath, installSubdir, shortcutTitle, cl
 buildVariant({
   mode: "laptop",
   zipPath: laptopZipPath,
-  exePath: laptopExePath,
-  installSubdir: "Bobojon",
-  shortcutTitle: "Бобочон",
-  cliFlag: "--laptop",
   cmdFile: "Install-Bobojon-Windows.cmd",
   cleanCmdName: "Bobojon-Laptop.cmd",
   readmeLines: [
@@ -193,17 +124,9 @@ buildVariant({
   ],
 });
 
-if (fs.existsSync(laptopZipPath)) {
-  fs.copyFileSync(laptopZipPath, laptopLegacyZipPath);
-}
-
 buildVariant({
   mode: "monoblock",
   zipPath: posZipPath,
-  exePath: posExePath,
-  installSubdir: "BobojonPOS",
-  shortcutTitle: "Бобочон POS",
-  cliFlag: "--monoblock",
   cmdFile: "Install-Bobojon-POS.cmd",
   cleanCmdName: "Bobojon-POS.cmd",
   readmeLines: [
